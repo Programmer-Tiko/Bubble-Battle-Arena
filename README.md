@@ -331,6 +331,12 @@ Volumes: `postgres_data` (accounts), `auth_private_key` (mounted **only** in `au
 
 Configuration overrides are listed in [`.env.example`](.env.example). For the deployed server, always set a real `POSTGRES_PASSWORD`, `COOKIE_SECURE=true`, and add the HTTPS origin to `ALLOWED_ORIGINS`.
 
+### Playing online
+
+Log in, then open **Play online (Lobby)** (`/lobby`). Create a room (title, mode, max players, bots, difficulty, public or private with a password) or join one as a player or spectator. Players pick a team (Team Battle) and a character, then click **Ready**. When the room is full (people + bots = max players) and every non-host player is ready, a 10-second countdown starts; the host can start early. Everyone is sent to the game, and back to the lobby after the result.
+
+The WebSocket connection is authenticated **before the upgrade** (`allowRequest`): the `token` cookie must hold a valid RS256 JWT and the `Origin` must be in `ALLOWED_ORIGINS`. The identity from the token is the only identity the server uses; messages never carry a username or player ID.
+
 **Known limitation:** JWTs are stateless. Logging out deletes the cookie in that browser, but a copy of the token stays valid until it expires (24 hours). The token is `HttpOnly`, `SameSite=Strict`, and `Secure` in production, which makes stealing a copy difficult, and the game server checks `exp` on every verification.
 
 **Local single-player mode:** install Node.js 20.19+ or 22.12+ and run:

@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
+import { isCharacterAppearance } from "@bubble/shared";
 import type {
-  BotDifficulty, CreateRoomRequest, JoinRoomRequest, MatchResult, RoomRole, RoomSettings,
+  AppearanceId, BotDifficulty, CreateRoomRequest, JoinRoomRequest, MatchResult, RoomRole, RoomSettings,
   RoomState, RoomStatus, RoomSummary, SessionMode, TeamColor,
 } from "@bubble/shared";
 
@@ -8,7 +9,7 @@ import type {
 export interface PlayerIdentity { subject: string; username: string }
 
 /** One human in the trusted roster handed to the game when a match starts. */
-export interface RosterEntry { subject: string; username: string; teamId: TeamColor | null }
+export interface RosterEntry { subject: string; username: string; teamId: TeamColor | null; appearanceId: AppearanceId | null }
 /** One bot seat. In Team Battle the Room Manager decides each bot's team. */
 export interface BotSeat { teamId: TeamColor | null; difficulty: BotDifficulty }
 export interface MatchStartRequest { roomId: string; matchId: string; mode: SessionMode; players: RosterEntry[]; bots: BotSeat[] }
@@ -43,6 +44,7 @@ interface Member {
   ready: boolean;
   joinedAt: number;
   connected: boolean;
+  appearanceId: AppearanceId | null;
 }
 
 interface Room {
@@ -178,6 +180,25 @@ export class RoomManager {
     this.changed(room);
   }
 
+  /** Character choice for the next match. null = no selection (generated Chibi fallback). */
+  setAppearance(subject: string, appearanceId: unknown): void {
+    const { room, member } = this.requireMember(subject);
+    // Only IDs from the shared allowlist are accepted, never an arbitrary string from the client
+    if (appearanceId !== null && !isCharacterAppearance(appearanceId)) throw new RoomError("Unknown character");
+    if (room.status !== "waiting" && room.status !== "countdown") throw new RoomError("Characters are locked during a match");
+    member.appearanceId = appearanceId;
+    this.changed(room);
+  }
+
+  /** Any new connection from this account (lobby or game page) counts as being back. */
+  reconnected(subject: string): void {
+    const room = this.findRoomOf(subject);
+    const member = room?.members.find(m => m.subject === subject);
+    if (!room || !member || member.connected) return;
+    member.connected = true;
+    this.changed(room);
+  }
+
   /** Host's Start button: skips the rest of the countdown, but only when the room is eligible. */
   start(subject: string): void {
     const { room } = this.requireMember(subject);
@@ -236,7 +257,7 @@ export class RoomManager {
     room.matchId = randomUUID();
     room.lastResult = null;
 
-    const players = this.players(room).map(p => ({ subject: p.subject, username: p.username, teamId: p.teamId }));
+    const players = this.players(room).map(p => ({ subject: p.subject, username: p.username, teamId: p.teamId, appearanceId: p.appearanceId }));
     this.options.onStartMatch({
       roomId: room.id,
       matchId: room.matchId,
@@ -302,6 +323,7 @@ export class RoomManager {
       ready: false,
       joinedAt: this.now(),
       connected: true,
+      appearanceId: null,
     });
   }
 
@@ -392,6 +414,7 @@ export class RoomManager {
         ready: m.ready,
         isHost: m.subject === room.hostSubject,
         connected: m.connected,
+        appearanceId: m.appearanceId,
       })),
       countdownEndsAt: room.countdownEndsAt,
       matchId: room.matchId,

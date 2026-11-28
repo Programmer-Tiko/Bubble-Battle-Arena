@@ -1,4 +1,5 @@
 export * from "./appearance.js";
+import type { AppearanceId } from "./appearance.js";
 
 /** Tiles use integer grid coordinates; player positions use world units. */
 export type TileType = "floor" | "indestructible" | "destructible";
@@ -67,6 +68,7 @@ export interface CreateRoomRequest extends RoomSettings { password?: string }
 export interface JoinRoomRequest { roomId: string; role: RoomRole; password?: string }
 export interface TeamRequest { teamId: TeamColor }
 export interface ReadyRequest { ready: boolean }
+export interface AppearanceRequest { appearanceId: AppearanceId | null }
 
 /** One row of the lobby list. */
 export interface RoomSummary {
@@ -76,6 +78,7 @@ export interface RoomSummary {
 /** Usernames are user-provided text: render with textContent or Phaser text, never innerHTML. */
 export interface RoomMember {
   username: string; role: RoomRole; teamId: TeamColor | null; ready: boolean; isHost: boolean; connected: boolean;
+  appearanceId: AppearanceId | null;   // null = no selection (generated Chibi fallback)
 }
 /** Everything a client in the room needs to draw the room screen. Sent after every change. */
 export interface RoomState {
@@ -100,6 +103,7 @@ export interface LobbyClientEvents {
   "room:team": (request: TeamRequest, reply: (result: Reply) => void) => void;
   "room:ready": (request: ReadyRequest, reply: (result: Reply) => void) => void;
   "room:start": (reply: (result: Reply) => void) => void;   // host only, and only when start-eligible
+  "room:appearance": (request: AppearanceRequest, reply: (result: Reply) => void) => void;
 }
 export interface LobbyServerEvents {
   "lobby:rooms": (rooms: RoomSummary[]) => void;

@@ -24,7 +24,7 @@
       await fetch("/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
       window.location.reload();
     });
-    bar.append(name, logout);
+    bar.append(link("/lobby", "Play online (Lobby)"), name, logout);
   } else {
     bar.append(link("/login", "Log in"), link("/register", "Register"));
   }
