@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -131,5 +131,15 @@ describe("auth server", () => {
     const second = loadOrCreateKeys(...paths);
     expect(second.privateKey).toBe(first.privateKey);
     expect(readFileSync(paths[1], "utf8")).toBe(first.publicKey);
+  });
+
+  it("rewrites a damaged public key file without leaving temporary files", () => {
+    const dir = mkdtempSync(join(tmpdir(), "auth-keys-"));
+    const paths = [join(dir, "private", "private.pem"), join(dir, "public", "public.pem")] as const;
+    const first = loadOrCreateKeys(...paths);
+    writeFileSync(paths[1], "-----BEGIN PUBLIC KEY-----\nhalf-writ");
+    loadOrCreateKeys(...paths);
+    expect(readFileSync(paths[1], "utf8")).toBe(first.publicKey);
+    expect(readdirSync(join(dir, "public"))).toEqual(["public.pem"]);
   });
 });
