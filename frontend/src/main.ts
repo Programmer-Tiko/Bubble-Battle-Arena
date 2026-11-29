@@ -31,7 +31,8 @@ function bindDebug(sessionId: string | null): void {
   botDebug.bind(sessionId); debugStatus.textContent = "";
 }
 const roleField = document.querySelector<HTMLSelectElement>("#role")!;
-const server = import.meta.env.VITE_GAME_SERVER ?? "http://127.0.0.1:3001";
+// Development: the local dev server. Production: the same site that served this page (through nginx).
+const server = import.meta.env.DEV ? (import.meta.env.VITE_GAME_SERVER ?? "http://127.0.0.1:3001") : window.location.origin;
 document.querySelector<HTMLButtonElement>("#create-session")!.onclick = async () => {
   try {
     const response = await fetch(`${server}/dev/sessions`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: modeField.value, players: Number(countField.value), bots: Number(botsField.value), difficulty: difficultyField.value }) });
@@ -49,6 +50,17 @@ document.querySelector<HTMLButtonElement>("#join-session")!.onclick = async () =
   } catch (error) { if (generation === joinGeneration) notice.textContent = `Join failed: ${String(error)}`; }
 };
 document.querySelector<HTMLButtonElement>("#local-mode")!.onclick = () => { joinGeneration++; network?.close(); network = undefined; bindDebug(null); adapter = new LocalGameAdapter(); notice.textContent = "Local mode selected."; };
+
+// Production: the lobby sends players here as /?match=<id>&role=player|spectator. Join that match automatically.
+const matchParams = new URLSearchParams(window.location.search);
+const lobbyMatch = matchParams.get("match");
+let returningToLobby = false;
+if (lobbyMatch) {
+  notice.textContent = "Joining match...";
+  NetworkGameAdapter.connect(server, lobbyMatch, matchParams.get("role") === "spectator" ? "spectator" : "player")
+    .then(next => { network = next; adapter = next; notice.textContent = "Joined the match. Good luck!"; })
+    .catch(error => { notice.textContent = `Could not join the match: ${error instanceof Error ? error.message : String(error)}. Go back to the lobby.`; });
+}
 
 class ArenaScene extends Phaser.Scene {
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
@@ -99,6 +111,11 @@ class ArenaScene extends Phaser.Scene {
     const player = snapshot.players.find(p => p.id === adapter.playerId);
     const remaining = Math.max(0, 600 - snapshot.elapsedSeconds);
     const result = snapshot.result ? (snapshot.result.kind === "draw" ? "Draw" : `Winner: ${snapshot.result.teamId}`) : "";
+    if (lobbyMatch && snapshot.result && network && !returningToLobby) {
+      returningToLobby = true;
+      notice.textContent = "Match over! Returning to the lobby...";
+      setTimeout(() => { window.location.href = "/lobby"; }, 5000);
+    }
     status.textContent = `${network ? `${network.status} | Session ${network.sessionId}` : "Local mode"} | ${network && !network.playerId ? "Spectator" : player?.status === "eliminated" ? "Spectator (eliminated)" : `Player ${adapter.playerId} / ${player?.teamId ?? ""}`} | ${Math.floor(remaining / 60)}:${String(Math.floor(remaining % 60)).padStart(2, "0")} ${player ? `| Speed: ${player.slowSeconds > 0 ? 50 : 100 + player.boots * 10}% (boots ${player.boots}) ${player.slowSeconds > 0 ? `| Slowed: ${player.slowSeconds.toFixed(1)}s` : ""}` : ""} ${result}`;
     this.renderSnapshot(snapshot);
   }

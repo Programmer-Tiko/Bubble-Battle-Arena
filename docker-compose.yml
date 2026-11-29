@@ -22,6 +22,7 @@ services:
     environment:
       PORT: "3000"
       PUBLIC_KEY_PATH: /keys/public/public.pem
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080}
     volumes:
       - jwt_public_key:/keys/public:ro # public key only, read-only
     depends_on:

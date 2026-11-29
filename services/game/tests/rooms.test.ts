@@ -207,10 +207,28 @@ describe("match results", () => {
   });
 });
 
+describe("character appearance", () => {
+  it("accepts only allowlisted IDs or null, and passes the choice to the roster", () => {
+    manager.create(alice, ffa({ bots: 2 }));
+    expect(() => manager.setAppearance("1", "admin-skin")).toThrow("Unknown character");
+    expect(() => manager.setAppearance("1", 42)).toThrow("Unknown character");
+    manager.setAppearance("1", "basketball-star");
+    expect(manager.roomOf("1")!.members[0].appearanceId).toBe("basketball-star");
+    manager.setAppearance("1", null);
+    expect(manager.roomOf("1")!.members[0].appearanceId).toBeNull();
+    manager.setAppearance("1", "basketball-star");
+    const room = manager.roomOf("1")!;
+    manager.join(bob, { roomId: room.id, role: "player" });
+    manager.setReady("2", true);
+    manager.start("1");
+    expect(starts[0].players.map(p => p.appearanceId)).toEqual(["basketball-star", null]);
+  });
+});
+
 describe("match runner", () => {
   const request = (overrides: Partial<MatchStartRequest> = {}): MatchStartRequest => ({
     roomId: "room", matchId: "match", mode: "ffa",
-    players: [{ subject: "1", username: "alice", teamId: null }, { subject: "2", username: "bob", teamId: null }],
+    players: [{ subject: "1", username: "alice", teamId: null, appearanceId: null }, { subject: "2", username: "bob", teamId: null, appearanceId: null }],
     bots: [{ teamId: null, difficulty: "easy" }, { teamId: null, difficulty: "easy" }],
     ...overrides,
   });
@@ -228,7 +246,7 @@ describe("match runner", () => {
   it("builds Team Battle teams from the roster", () => {
     const match = new Match(request({
       mode: "team",
-      players: [{ subject: "1", username: "alice", teamId: "red" }, { subject: "2", username: "bob", teamId: "blue" }],
+      players: [{ subject: "1", username: "alice", teamId: "red", appearanceId: null }, { subject: "2", username: "bob", teamId: "blue", appearanceId: null }],
       bots: [{ teamId: "red", difficulty: "easy" }, { teamId: "blue", difficulty: "easy" }],
     }), { onSnapshot: () => {}, onFinished: () => {} }, { autoTick: false });
     expect(match.seatOf("1")!.teamId).toBe("red");

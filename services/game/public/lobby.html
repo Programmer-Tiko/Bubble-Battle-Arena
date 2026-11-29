@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lobby - Bubble Battle Arena</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; }
+    main { max-width: 900px; margin: 0 auto; padding: 1rem; display: grid; gap: 1rem; }
+    section { background: #1e293b; border-radius: 12px; padding: 1rem; }
+    h1, h2 { margin: 0 0 0.75rem; }
+    label { display: inline-flex; gap: 0.4rem; align-items: center; margin: 0.25rem 0.75rem 0.25rem 0; }
+    input, select, button { padding: 0.4rem 0.6rem; border-radius: 6px; border: 0; font-size: 0.95rem; }
+    button { background: #2563eb; color: white; cursor: pointer; }
+    button.secondary { background: #475569; }
+    button:disabled { opacity: 0.5; cursor: default; }
+    table { width: 100%; border-collapse: collapse; }
+    td, th { text-align: left; padding: 0.4rem; border-bottom: 1px solid #334155; }
+    a { color: #93c5fd; }
+    #message { color: #fca5a5; min-height: 1.2em; }
+    #status-line { font-weight: bold; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Bubble Battle Arena - Lobby</h1>
+    <p id="message" role="status"></p>
+
+    <section id="login-needed" hidden>
+      <p>You need to be logged in to play online. <a href="/login">Log in</a> or <a href="/register">Register</a>.</p>
+    </section>
+
+    <section id="room-panel" hidden>
+      <h2 id="room-title"></h2>
+      <p id="status-line"></p>
+      <table>
+        <thead><tr><th>Player</th><th>Role</th><th>Team</th><th>Character</th><th>Ready</th></tr></thead>
+        <tbody id="members"></tbody>
+      </table>
+      <p id="bots-line"></p>
+      <div>
+        <label id="team-label">Team <select id="team"></select></label>
+        <label>Character
+          <select id="appearance">
+            <option value="">Random Chibi</option>
+            <option value="basketball-star">Basketball Star</option>
+          </select>
+        </label>
+        <button id="ready">Ready</button>
+        <button id="start">Start now</button>
+        <button id="leave" class="secondary">Leave room</button>
+      </div>
+    </section>
+
+    <section id="create-panel" hidden>
+      <h2>Create a room</h2>
+      <form id="create-form">
+        <label>Title <input name="title" maxlength="40" required value="My room"></label>
+        <label>Mode
+          <select name="mode"><option value="ffa">Free-for-All</option><option value="team">Team Battle</option></select>
+        </label>
+        <label>Max players
+          <select name="maxPlayers"><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select>
+        </label>
+        <label>Bots <input name="bots" type="number" min="0" max="7" value="3"></label>
+        <label>Bot difficulty
+          <select name="botDifficulty"><option value="easy">Easy</option><option value="normal" selected>Normal</option><option value="hard">Hard</option></select>
+        </label>
+        <label>Visibility
+          <select name="visibility"><option value="public">Public</option><option value="private">Private</option></select>
+        </label>
+        <label>Password <input name="password" type="password" maxlength="64" placeholder="private rooms only"></label>
+        <button type="submit">Create</button>
+      </form>
+    </section>
+
+    <section id="list-panel" hidden>
+      <h2>Rooms</h2>
+      <table>
+        <thead><tr><th>Title</th><th>Mode</th><th>Players</th><th>Status</th><th></th></tr></thead>
+        <tbody id="rooms"></tbody>
+      </table>
+      <p id="no-rooms">No rooms yet. Create one!</p>
+    </section>
+  </main>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/lobby.js"></script>
+  <script src="/account.js" defer></script>
+</body>
+</html>

@@ -42,6 +42,9 @@ export function createProductionApp(options: ProductionOptions) {
   app.get("/", sendIndex);
   app.get("/index.html", sendIndex);
 
+  // The lobby: create/join rooms, teams, ready, start (services/game/public/lobby.html)
+  app.get("/lobby", (_req, res) => { res.sendFile(join(options.publicDir, "lobby.html")); });
+
   app.use(express.static(options.publicDir, { index: false }));
   app.use(express.static(options.frontendDir, { index: false }));
 
