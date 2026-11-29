@@ -51,14 +51,14 @@ describe("balloon supply", () => {
     expect([...counts].sort()).toEqual([4, 5, 6]);
     expect([...types].sort()).toEqual(["banana", "boots", "capacity", "range", "slowdown"]);
   });
-  it("adds boots beyond the initial four and uses normal pickup effects", () => {
+  it("adds supply items to an initially empty ground and uses normal pickup effects", () => {
     const seen = new Set<ItemType>();
     for (let seed = 0; seed < 30 && seen.size < 5; seed++) {
       const { game, state } = fixture(seed);
-      expect(state.items.filter(i => i.type === "boots")).toHaveLength(4);
+      expect(state.items).toHaveLength(0);
       steps(game, 180);
       const drops = supply(state);
-      if (drops.some(i => i.type === "boots")) expect(state.items.filter(i => i.type === "boots").length).toBeGreaterThan(4);
+      if (drops.some(i => i.type === "boots")) expect(state.items.filter(i => i.type === "boots").length).toBeGreaterThan(0);
       for (const item of [...drops]) {
         const p = state.players[0]; p.x = (item.x + 0.5) * 32; p.y = (item.y + 0.5) * 32;
         const before = game.getSnapshot().players[0]; game.step(); const after = game.getSnapshot().players[0];
@@ -75,15 +75,18 @@ describe("balloon supply", () => {
     }
     expect(seen.size).toBe(5);
   });
-  it("safely skips drops with fewer than four free tiles and uses four when exactly four are free", () => {
-    for (const free of [0, 3, 4]) {
-      const { game, state } = fixture(12); state.items = [];
-      const candidates = state.map.tiles.flat().filter(t => t.type === "floor" && !state.players.some(p => Math.floor(p.x / 32) === t.x && Math.floor(p.y / 32) === t.y));
-      for (const tile of candidates.slice(free)) state.items.push({ id: 1000 + state.items.length, type: "boots", x: tile.x, y: tile.y, kind: "pickup", active: true });
-      steps(game, 180); const drops = supply(state);
-      expect(state.balloon?.startedAt).toBe(180); expect(drops).toHaveLength(free === 4 ? 4 : 0);
-      if (drops.length) expect(new Set(drops.map(i => i.type)).size).toBeGreaterThan(1);
-    }
+  it("selects distinct floor tiles even when existing items occupy the arena", () => {
+    const { game, state } = fixture(12); state.items = [];
+    const candidates = state.map.tiles.flat().filter(t => t.type === "floor");
+    for (const tile of candidates) state.items.push({ id: 1000 + state.items.length, type: "boots", x: tile.x, y: tile.y, kind: "pickup", active: true });
+    steps(game, 179);
+    const preview = game.getSnapshot().supplyPreview!;
+    expect(preview.tiles.length).toBeGreaterThanOrEqual(4);
+    expect(new Set(preview.tiles.map(t => `${t.x},${t.y}`)).size).toBe(preview.tiles.length);
+    game.step();
+    const drops = supply(state);
+    expect(drops.map(({ x, y }) => ({ x, y }))).toEqual(preview.tiles);
+    expect(drops.every(item => state.map.tiles[item.y][item.x].type === "floor")).toBe(true);
   });
   it("reproduces event contents and positions from the seed", () => {
     const a = fixture(88), b = fixture(88), c = fixture(89);

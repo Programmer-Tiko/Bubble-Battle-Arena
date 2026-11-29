@@ -18,12 +18,13 @@ function add(state: GameState, type: GroundItem["type"], x = 5, y = 5, kind: Gro
 function steps(game: Game, count: number) { for (let i = 0; i < count; i++) game.step(); }
 
 describe("items and inventory", () => {
-  it("starts with exactly four collectible boots and detached snapshots", () => {
+  it("starts with hidden loot and detached snapshots", () => {
     const game = new Game(["a"]);
     const snapshot = game.getSnapshot();
-    expect(snapshot.items.filter(i => i.type === "boots" && i.kind === "pickup")).toHaveLength(4);
-    snapshot.items.length = 0;
-    expect(game.getSnapshot().items.length).toBeGreaterThan(4);
+    expect(snapshot.items).toHaveLength(0);
+    const initialType = game.getSnapshot().map.tiles[1][1].type;
+    snapshot.map.tiles[1][1].type = "indestructible";
+    expect(game.getSnapshot().map.tiles[1][1].type).toBe(initialType);
   });
   it("stacks boots additively and applies capacity and range pickups", () => {
     const { game, state } = fixture();
