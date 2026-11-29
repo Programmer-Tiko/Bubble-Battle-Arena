@@ -1,7 +1,7 @@
 ﻿import Phaser from "phaser";
 import type { GameSnapshot, PlayerState } from "@bubble/shared";
 import { createArt } from "./art";
-import { balloonFlightX, bombAppearance, displayItems, supplyMarkers, visibleBombs } from "./visual-model";
+import { bombAppearance, displayItems, supplyBalloon, supplyMarkers, visibleBombs } from "./visual-model";
 import { basketballFrame, basketballProp, basketballSpriteSize, characterMotion, CharacterTransitions, facingFromInput, type Facing } from "./character-animation";
 
 const namedColors: Record<string, number> = { red: 0xe983a1, blue: 0x6394d1, green: 0x60b7a2, yellow: 0xdec36c };
@@ -106,15 +106,8 @@ export class ArenaRenderer {
       const key = snapshot.cosmetics?.bombs[bomb.id] === "basketball" ? "basketball-bomb" : "bomb";
       this.image("bombs", key, bomb.x, bomb.y, size * appearance.scale * pulse, appearance.depth).setAlpha(appearance.alpha);
     }
-    if (snapshot.supplyPreview || snapshot.balloon) {
-      const preview = snapshot.supplyPreview;
-      const progress = preview
-        ? Phaser.Math.Clamp((snapshot.elapsedSeconds - preview.announcedAt) / Math.max(.001, preview.scheduledAt - preview.announcedAt), 0, 1)
-        : Phaser.Math.Clamp((snapshot.elapsedSeconds - snapshot.balloon!.startedAt) / snapshot.balloon!.durationSeconds, 0, 1);
-      const destination = preview && markers.length ? markers.reduce((sum, marker) => sum + marker.x, 0) / markers.length : map.width * size + size;
-      const x = balloonFlightX(size * .7, destination, progress);
-      this.image("balloon", "balloon", x, size * 1.15, size * 1.45, 18).setDisplaySize(size * 1.45, size * 1.8);
-    }
+    const balloon = supplyBalloon(snapshot);
+    if (balloon) this.image("balloon", "balloon", balloon.x, balloon.y, size * 1.45, 18).setDisplaySize(size * 1.45, size * 1.8);
     const teams = [...new Set(snapshot.players.map(p => p.teamId))].sort();
     snapshot.players.forEach((player, i) => {
       if (player.status === "eliminated") return;

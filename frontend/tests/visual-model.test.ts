@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Game } from "@bubble/engine";
 import type { GameState } from "@bubble/shared";
-import { balloonFlightX, bombAppearance, characterStats, displayItems, supplyMarkers, tileCenter, visibleBombs, visibleItems } from "../src/visual-model";
+import { balloonFlightX, bombAppearance, characterStats, displayItems, supplyBalloon, supplyMarkers, tileCenter, visibleBombs, visibleItems } from "../src/visual-model";
 
 describe("authoritative visual projection", () => {
   it("moves the balloon at two thirds of the previous visual speed", () => {
@@ -63,9 +63,20 @@ describe("authoritative visual projection", () => {
     expect(preview.items.filter(i => i.supplyDroppedAt === 180)).toHaveLength(0);
     expect(supplyMarkers(preview)).toEqual(preview.supplyPreview!.tiles.map((tile, id) => ({ id, ...tileCenter(tile.x, tile.y, preview.map.tileSize) })));
     expect(supplyMarkers(preview).length).toBeGreaterThanOrEqual(4);
+    expect(supplyBalloon(preview)).toBeNull();
     game.step(); const landed = game.getSnapshot();
     expect(supplyMarkers(landed)).toEqual([]);
     expect(landed.items.filter(i => i.supplyDroppedAt === 180).length).toBeGreaterThanOrEqual(4);
+    expect(landed.items.filter(i => i.supplyDroppedAt === 180).map(({ x, y }) => ({ x, y }))).toEqual(preview.supplyPreview!.tiles);
+    expect(landed.balloon).toEqual({ startedAt: 180, durationSeconds: 20 });
+    expect(supplyBalloon(landed)).toEqual({ x: landed.map.tileSize * .7, y: landed.map.tileSize * 1.15 });
+    const reconnect = structuredClone(landed);
+    reconnect.elapsedSeconds = 190;
+    const expectedX = balloonFlightX(landed.map.tileSize * .7, landed.map.width * landed.map.tileSize + landed.map.tileSize, .5);
+    expect(supplyBalloon(reconnect)).toEqual({ x: expectedX, y: landed.map.tileSize * 1.15 });
+    expect(supplyBalloon(structuredClone(reconnect))).toEqual(supplyBalloon(reconnect));
+    reconnect.balloon = null;
+    expect(supplyBalloon(reconnect)).toBeNull();
   });
   it("projects collected passive upgrades into stats and only consumables into slots", () => {
     const game = new Game(["a"], { indestructibleDensity: 0, destructibleDensity: 0 });

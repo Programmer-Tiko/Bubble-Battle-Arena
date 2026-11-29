@@ -33,6 +33,13 @@ export function displayItems(snapshot: GameSnapshot, now: number) {
     return { item, count: group.length, crowded: group.length > 1 || overlapsBomb || overlapsPlayer };
   });
 }
+/** Project the current server-timed flight without starting a client-side animation. */
+export function supplyBalloon(snapshot: GameSnapshot) {
+  if (!snapshot.balloon) return null;
+  const { tileSize: size, width } = snapshot.map;
+  const progress = Math.max(0, Math.min(1, (snapshot.elapsedSeconds - snapshot.balloon.startedAt) / snapshot.balloon.durationSeconds));
+  return { x: balloonFlightX(size * .7, width * size + size, progress), y: size * 1.15 };
+}
 /** Only server-selected upcoming landing tiles are displayed. */
 export function supplyMarkers(snapshot: GameSnapshot) {
   return (snapshot.supplyPreview?.tiles ?? []).map((tile, id) => ({ id, ...tileCenter(tile.x, tile.y, snapshot.map.tileSize) }));
