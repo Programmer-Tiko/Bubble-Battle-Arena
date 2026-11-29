@@ -130,11 +130,16 @@ export class Match {
     for (const seat of this.seats.values()) {
       if (this.now() - seat.lastInputAt > this.staleMs) this.game.setInput(seat.playerId, IDLE);
     }
-    // Re-read the state for each bot so later bots see bombs placed earlier in this tick
+    // The detached view includes human actions since the last published snapshot.
+    // Inputs are queued separately; a successfully placed bomb is the only Bot
+    // decision that changes the snapshot before step(). Refresh after placement so
+    // later Bots see it. Bot controllers read this view and never mutate it.
+    let botSnapshot: GameSnapshot | undefined;
     this.bots.forEach((bot, index) => {
-      const decision = bot.controller.update(this.game.getSnapshot(), this.current.tick % this.bots.length === index);
+      botSnapshot ??= this.game.getSnapshot();
+      const decision = bot.controller.update(botSnapshot, this.current.tick % this.bots.length === index);
       this.game.setInput(bot.playerId, decision.input);
-      if (decision.placeBomb) this.game.placeBomb(bot.playerId);
+      if (decision.placeBomb && this.game.placeBomb(bot.playerId)) botSnapshot = undefined;
     });
     this.game.step();
     const snapshot = this.current = this.publicSnapshot();
