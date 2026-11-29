@@ -1,14 +1,16 @@
 import Phaser from "phaser";
-import type { GameSnapshot, MovementInput, TileType } from "@bubble/shared";
+import type { GameSnapshot, MovementInput } from "@bubble/shared";
 import { LocalGameAdapter, type GameAdapter } from "./adapter";
 import { NetworkGameAdapter } from "./network";
 import { SessionDebug } from "./session-debug";
 import { localIdentity, markerPosition } from "./identity";
+import { ArenaRenderer } from "./arena-renderer";
+import { cameraCenter, minimapPoint } from "./viewport";
+import basketballSheet from "./assets/basketball-star-dribble-v2.png?url";
+import basketballExpressions from "./assets/basketball-expressions.png?url";
 import "./style.css";
 
-const teamColors = [0x2c7de1, 0xf2a64a, 0xde5e78, 0x7b65d4, 0x3a9c73, 0xe6c744, 0x8b684e, 0x77899b];
-const namedTeamColors: Record<string, number> = { red: 0xde5e78, blue: 0x2c7de1, green: 0x3a9c73, yellow: 0xe6c744 };
-const colors: Record<TileType, number> = { floor: 0xcee9e3, indestructible: 0x34546a, destructible: 0xd59668 };
+
 
 let adapter: GameAdapter = new LocalGameAdapter();
 let network: NetworkGameAdapter | undefined;
@@ -67,25 +69,35 @@ if (lobbyMatch) {
 class ArenaScene extends Phaser.Scene {
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
   private graphics!: Phaser.GameObjects.Graphics;
+  private arena!: ArenaRenderer;
+  private spectatorCenter = { x: 240, y: 208 };
+  private cameraIdentity = "";
+  private terrain = document.createElement("canvas");
+  private mapCache = "";
   private hud!: Phaser.GameObjects.Text;
   private labels: Phaser.GameObjects.Text[] = [];
   private youMarker!: Phaser.GameObjects.Text;
   private labelCount = 0;
   private label(x: number, y: number, text: string): void {
-    const label = this.labels[this.labelCount] ?? this.add.text(0, 0, "", { fontSize: "11px", color: "#ffffff", backgroundColor: "#132633" }).setDepth(2);
+    const label = this.labels[this.labelCount] ?? this.add.text(0, 0, "", { fontSize: "11px", color: "#ffffff", backgroundColor: "#132633" }).setDepth(30);
     this.labels[this.labelCount++] = label; label.setPosition(x, y).setText(text).setVisible(true);
   }
 
   constructor() { super("arena"); }
+  preload(): void {
+    this.load.spritesheet("basketball-star", basketballSheet, { frameWidth: 304, frameHeight: 323 });
+    this.load.spritesheet("basketball-expressions", basketballExpressions, { frameWidth: 887, frameHeight: 887 });
+  }
   create(): void {
     if (!this.input.keyboard) throw new Error("Keyboard input is unavailable");
     this.keys = this.input.keyboard.addKeys("W,A,S,D,UP,DOWN,LEFT,RIGHT,SPACE,ONE,TWO,THREE,FOUR,FIVE") as Record<string, Phaser.Input.Keyboard.Key>;
     this.input.keyboard.addCapture(["UP", "DOWN", "LEFT", "RIGHT"]);
-    this.graphics = this.add.graphics();
-    this.hud = this.add.text(5, 5, "", { fontSize: "13px", color: "#ffffff", backgroundColor: "#132633" }).setScrollFactor(0).setDepth(3);
-    this.youMarker = this.add.text(0, 0, "YOU v", { fontSize: "13px", fontStyle: "bold", color: "#132633", backgroundColor: "#fff36b", padding: { x: 3, y: 1 } }).setDepth(4).setVisible(false);
+    this.arena = new ArenaRenderer(this);
+    this.graphics = this.add.graphics().setDepth(25);
+    this.hud = this.add.text(5, 5, "", { fontSize: "13px", color: "#ffffff", backgroundColor: "#132633" }).setScrollFactor(0).setDepth(40);
+    this.youMarker = this.add.text(0, 0, "YOU v", { fontSize: "13px", fontStyle: "bold", color: "#132633", backgroundColor: "#fff36b", padding: { x: 3, y: 1 } }).setDepth(41).setVisible(false);
     const { map } = adapter.snapshot();
-    this.cameras.main.setBounds(0, 0, map.width * map.tileSize, map.height * map.tileSize);
+    this.cameras.main.setZoom(2).setBounds(0, 0, map.width * map.tileSize, map.height * map.tileSize);
     this.renderSnapshot(adapter.snapshot());
   }
   update(_time: number, delta: number): void {
@@ -113,6 +125,31 @@ class ArenaScene extends Phaser.Scene {
     adapter.advance(delta);
     const snapshot = adapter.snapshot();
     const player = snapshot.players.find(p => p.id === adapter.playerId);
+    const cameraIdentity = network?.sessionId ?? "local";
+    if (this.cameraIdentity !== cameraIdentity) {
+      this.cameraIdentity = cameraIdentity; this.mapCache = "";
+      this.spectatorCenter = { x: snapshot.map.width * snapshot.map.tileSize / 2, y: snapshot.map.height * snapshot.map.tileSize / 2 };
+      this.cameras.main.setBounds(0, 0, snapshot.map.width * snapshot.map.tileSize, snapshot.map.height * snapshot.map.tileSize);
+    }
+    if (player && player.status !== "eliminated") this.spectatorCenter = cameraCenter(snapshot.map, player.x, player.y);
+    else this.spectatorCenter = cameraCenter(snapshot.map, this.spectatorCenter.x + (Number(input.right) - Number(input.left)) * delta * .25, this.spectatorCenter.y + (Number(input.down) - Number(input.up)) * delta * .25);
+    this.cameras.main.centerOn(this.spectatorCenter.x, this.spectatorCenter.y);
+    const minimap = document.querySelector<HTMLCanvasElement>("#minimap")!, ctx = minimap.getContext("2d")!;
+    const signature = `${snapshot.map.width}x${snapshot.map.height}:` + snapshot.map.tiles.map(row => row.map(tile => tile.type[0]).join("")).join("");
+    if (signature !== this.mapCache) {
+      this.mapCache = signature; this.terrain.width = minimap.width; this.terrain.height = minimap.height;
+      const terrain = this.terrain.getContext("2d")!;
+      for (const row of snapshot.map.tiles) for (const tile of row) {
+        terrain.fillStyle = tile.type === "floor" ? "#dcece0" : tile.type === "destructible" ? "#b77a52" : "#526d77";
+        terrain.fillRect(tile.x * minimap.width / snapshot.map.width, tile.y * minimap.height / snapshot.map.height, Math.ceil(minimap.width / snapshot.map.width), Math.ceil(minimap.height / snapshot.map.height));
+      }
+    }
+    ctx.clearRect(0, 0, minimap.width, minimap.height); ctx.drawImage(this.terrain, 0, 0);
+    for (const other of snapshot.players) if (other.status !== "eliminated") {
+      const point = minimapPoint(snapshot.map, other.x, other.y, minimap.width, minimap.height);
+      ctx.fillStyle = other.id === adapter.playerId && adapter.playerId ? "#fff36b" : "#dd5268";
+      ctx.beginPath(); ctx.arc(point.x, point.y, 2.5, 0, Math.PI * 2); ctx.fill();
+    }
     const remaining = Math.max(0, 600 - snapshot.elapsedSeconds);
     const result = snapshot.result ? (snapshot.result.kind === "draw" ? "Draw" : `Winner: ${snapshot.result.teamId}`) : "";
     if (lobbyMatch && snapshot.result && network && !returningToLobby) {
@@ -127,10 +164,7 @@ class ArenaScene extends Phaser.Scene {
     const { map } = snapshot;
     this.graphics.clear();
     this.labels.forEach(label => label.setVisible(false)); this.labelCount = 0;
-    for (const row of map.tiles) for (const tile of row) {
-      this.graphics.fillStyle(colors[tile.type]);
-      this.graphics.fillRect(tile.x * map.tileSize, tile.y * map.tileSize, map.tileSize - 1, map.tileSize - 1);
-    }
+    this.arena.render(snapshot, this.time.now);
     const debug = botDebug.data[Number(debugBot.value)];
     if (debugToggle.checked && debug) {
       debugStatus.textContent = `${debug.state}: ${debug.reason}${debug.destination ? ` â†’ (${debug.destination.x}, ${debug.destination.y})` : ""}`;
@@ -148,65 +182,27 @@ class ArenaScene extends Phaser.Scene {
         if (debug.destination) this.graphics.strokeRect(debug.destination.x * map.tileSize + 5, debug.destination.y * map.tileSize + 5, map.tileSize - 10, map.tileSize - 10);
       }
     }
-    for (const explosion of snapshot.explosions) {
-      this.graphics.fillStyle(0x88e9ff, 0.8);
-      this.graphics.fillRect(explosion.x * map.tileSize + 3, explosion.y * map.tileSize + 3, map.tileSize - 6, map.tileSize - 6);
-    }
-    const itemColors = { boots: 0x52bd65, capacity: 0x7266df, range: 0xf39843, banana: 0xffdf41, slowdown: 0xe25f7b };
-    for (const item of snapshot.items) {
-      if (item.supplyDroppedAt !== undefined) {
-        const age = snapshot.elapsedSeconds - item.supplyDroppedAt;
-        if (age >= 0 && age < 3) {
-          const x = (item.x + 0.5) * map.tileSize, y = (item.y + 0.5) * map.tileSize;
-          this.graphics.lineStyle(2, 0xffffff, 1 - age / 3);
-          this.graphics.strokeCircle(x, y, 12 + age * 3);
-          if (age < 1) { this.graphics.fillStyle(0xffffff, 0.9); this.graphics.fillCircle(x, y - (1 - age) * 25, 3); }
-        }
-      }
-      this.graphics.fillStyle(itemColors[item.type], item.kind === "trap" && !item.active ? 0.5 : 1);
-      this.graphics.fillRect(item.x * map.tileSize + 9, item.y * map.tileSize + 9, 14, 14);
-      if (item.kind !== "pickup") { this.graphics.lineStyle(2, 0x222222); this.graphics.strokeRect(item.x * map.tileSize + 9, item.y * map.tileSize + 9, 14, 14); }
-    }
-    if (snapshot.balloon) {
-      const progress = Math.max(0, Math.min(1, (snapshot.elapsedSeconds - snapshot.balloon.startedAt) / snapshot.balloon.durationSeconds));
-      const x = -20 + progress * (map.width * map.tileSize + 40), y = map.tileSize * 1.5;
-      this.graphics.fillStyle(0xe75e58); this.graphics.fillEllipse(x, y, 30, 38);
-      this.graphics.fillStyle(0xffd06c); this.graphics.fillEllipse(x, y, 12, 37);
-      this.graphics.lineStyle(2, 0x66452b); this.graphics.lineBetween(x - 9, y + 15, x - 5, y + 25); this.graphics.lineBetween(x + 9, y + 15, x + 5, y + 25);
-      this.graphics.fillStyle(0x8b5c38); this.graphics.fillRect(x - 7, y + 23, 14, 8);
-    }
     const identity = lobbyMatch && !network ? null : localIdentity(snapshot, adapter.playerId);
     const local = identity?.player;
     this.hud.setText(identity ? `${identity.text}\n${local!.inventory.map((slot, i) => `${i + 1}: ${slot ? `${slot.type} x${slot.charges}` : "-"}`).join("  ")}` : "Spectator");
     this.youMarker.setVisible(false);
-    for (const bomb of snapshot.bombs) {
-      this.graphics.fillStyle(0x27408b);
-      this.graphics.fillCircle((bomb.x + 0.5) * map.tileSize, (bomb.y + 0.5) * map.tileSize, 11);
-      this.label((bomb.x + 0.5) * map.tileSize - 4, (bomb.y + 0.5) * map.tileSize - 7, String(Math.max(1, Math.ceil(bomb.remainingSeconds))));
-    }
-    const teams = [...new Set(snapshot.players.map(player => player.teamId))].sort();
     for (const player of snapshot.players) {
       if (player.status === "eliminated") continue;
       if (identity && player.id === identity.player.id) {
         this.graphics.lineStyle(5, 0x132633);
-        this.graphics.strokeCircle(player.x, player.y, 15);
+        this.graphics.strokeEllipse(player.x, player.y - 15, 42, 55);
         this.graphics.lineStyle(3, 0xfff36b);
-        this.graphics.strokeCircle(player.x, player.y, 15);
-        const position = markerPosition(player.x, player.y, map.width * map.tileSize, map.height * map.tileSize, this.youMarker.width, this.youMarker.height);
+        this.graphics.strokeEllipse(player.x, player.y - 15, 42, 55);
+        const position = markerPosition(player.x, player.y - 24, map.width * map.tileSize, map.height * map.tileSize, this.youMarker.width, this.youMarker.height);
         this.youMarker.setPosition(position.x, position.y).setVisible(true);
       }
-      const teamColor = namedTeamColors[player.teamId] ?? teamColors[teams.indexOf(player.teamId) % teamColors.length];
-      this.graphics.fillStyle(player.status === "trapped" ? 0x84e8ff : teamColor);
-      this.graphics.fillCircle(player.x, player.y, 10);
-      this.graphics.lineStyle(2, player.status === "trapped" ? teamColor : 0xffffff);
-      this.graphics.strokeCircle(player.x, player.y, 10);
       const number = snapshot.players.findIndex(p => p.id === player.id) + 1;
-      this.label(player.x - 7, player.y - 23, player.status === "trapped" ? `${number}: ${Math.ceil(player.trappedSeconds)}s` : String(number));
+      this.label(player.x - 7, player.y - 46, player.status === "trapped" ? `${number}: ${Math.ceil(player.trappedSeconds)}s` : String(number));
     }
   }
 }
 
 new Phaser.Game({
-  type: Phaser.AUTO, parent: "game", width: 480, height: 416, backgroundColor: "#132633",
+  type: Phaser.AUTO, parent: "game", width: 960, height: 832, backgroundColor: "#132633",
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH }, scene: ArenaScene,
 });

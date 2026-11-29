@@ -36,6 +36,7 @@ export class Match {
   readonly roomId: string;
   private readonly game: Game;
   private readonly seats = new Map<string, Seat>(); // by account subject
+  private readonly appearances: Record<string, "basketball-star" | null> = {};
   private readonly bots: { playerId: string; controller: BotController }[] = [];
   private readonly snapshotEvery: number;
   private readonly staleMs: number;
@@ -57,6 +58,7 @@ export class Match {
       if (this.seats.has(player.subject)) throw new RangeError("Duplicate player in roster");
       const playerId = randomUUID(); // opaque engine ID, never the account ID
       ids.push(playerId);
+      this.appearances[playerId] = player.appearanceId === "basketball-star" ? player.appearanceId : null;
       teams[playerId] = player.teamId ?? playerId;
       this.seats.set(player.subject, { playerId, teamId: teams[playerId], lastInputAt: 0 });
     }
@@ -73,7 +75,7 @@ export class Match {
       ...(request.mode === "team" ? { teams } : {}),
       ...(options.timeLimitSeconds !== undefined ? { timeLimitSeconds: options.timeLimitSeconds } : {}),
     });
-    this.current = this.game.getSnapshot();
+    this.current = this.publicSnapshot();
     if (options.autoTick !== false) this.startLoop();
   }
 
@@ -81,6 +83,13 @@ export class Match {
   seatOf(subject: string): { playerId: string; teamId: string } | null {
     const seat = this.seats.get(subject);
     return seat ? { playerId: seat.playerId, teamId: seat.teamId } : null;
+  }
+
+  private publicSnapshot(): GameSnapshot {
+    const snapshot = this.game.getSnapshot();
+    const bombs: Record<number, "basketball"> = {};
+    for (const bomb of snapshot.bombs) if (this.appearances[bomb.ownerId] === "basketball-star") bombs[bomb.id] = "basketball";
+    return { ...snapshot, cosmetics: { players: { ...this.appearances }, bombs } };
   }
 
   snapshot(): GameSnapshot {
@@ -128,7 +137,7 @@ export class Match {
       if (decision.placeBomb) this.game.placeBomb(bot.playerId);
     });
     this.game.step();
-    const snapshot = this.current = this.game.getSnapshot();
+    const snapshot = this.current = this.publicSnapshot();
     if (snapshot.tick % this.snapshotEvery === 0 || snapshot.result) this.callbacks.onSnapshot(snapshot);
     if (snapshot.result) {
       this.finished = true;
