@@ -3,7 +3,7 @@ import type { GameSnapshot, MovementInput } from "@bubble/shared";
 import { LocalGameAdapter, type GameAdapter } from "./adapter";
 import { NetworkGameAdapter } from "./network";
 import { SessionDebug } from "./session-debug";
-import { localIdentity, markerPosition } from "./identity";
+import { localIdentity, selfMarker } from "./identity";
 import { ArenaRenderer } from "./arena-renderer";
 import { cameraCenter, minimapPoint } from "./viewport";
 import basketballSheet from "./assets/basketball-star-dribble-v2.png?url";
@@ -76,7 +76,6 @@ class ArenaScene extends Phaser.Scene {
   private mapCache = "";
   private hud!: Phaser.GameObjects.Text;
   private labels: Phaser.GameObjects.Text[] = [];
-  private youMarker!: Phaser.GameObjects.Text;
   private labelCount = 0;
   private label(x: number, y: number, text: string): void {
     const label = this.labels[this.labelCount] ?? this.add.text(0, 0, "", { fontSize: "11px", color: "#ffffff", backgroundColor: "#132633" }).setDepth(30);
@@ -95,7 +94,6 @@ class ArenaScene extends Phaser.Scene {
     this.arena = new ArenaRenderer(this);
     this.graphics = this.add.graphics().setDepth(25);
     this.hud = this.add.text(5, 5, "", { fontSize: "13px", color: "#ffffff", backgroundColor: "#132633" }).setScrollFactor(0).setDepth(40);
-    this.youMarker = this.add.text(0, 0, "YOU v", { fontSize: "13px", fontStyle: "bold", color: "#132633", backgroundColor: "#fff36b", padding: { x: 3, y: 1 } }).setDepth(41).setVisible(false);
     const { map } = adapter.snapshot();
     this.cameras.main.setZoom(2).setBounds(0, 0, map.width * map.tileSize, map.height * map.tileSize);
     this.renderSnapshot(adapter.snapshot());
@@ -185,19 +183,16 @@ class ArenaScene extends Phaser.Scene {
     const identity = lobbyMatch && !network ? null : localIdentity(snapshot, adapter.playerId);
     const local = identity?.player;
     this.hud.setText(identity ? `${identity.text}\n${local!.inventory.map((slot, i) => `${i + 1}: ${slot ? `${slot.type} x${slot.charges}` : "-"}`).join("  ")}` : "Spectator");
-    this.youMarker.setVisible(false);
+    const marker = identity ? selfMarker(snapshot, adapter.playerId) : null;
+    if (marker) {
+      const { x, y, halfWidth, height } = marker;
+      this.graphics.fillStyle(0x006fe6);
+      this.graphics.fillTriangle(x - halfWidth, y, x + halfWidth, y, x, y + height);
+      this.graphics.lineStyle(1, 0xffffff);
+      this.graphics.strokeTriangle(x - halfWidth, y, x + halfWidth, y, x, y + height);
+    }
     for (const player of snapshot.players) {
-      if (player.status === "eliminated") continue;
-      if (identity && player.id === identity.player.id) {
-        this.graphics.lineStyle(5, 0x132633);
-        this.graphics.strokeEllipse(player.x, player.y - 15, 42, 55);
-        this.graphics.lineStyle(3, 0xfff36b);
-        this.graphics.strokeEllipse(player.x, player.y - 15, 42, 55);
-        const position = markerPosition(player.x, player.y - 24, map.width * map.tileSize, map.height * map.tileSize, this.youMarker.width, this.youMarker.height);
-        this.youMarker.setPosition(position.x, position.y).setVisible(true);
-      }
-      const number = snapshot.players.findIndex(p => p.id === player.id) + 1;
-      this.label(player.x - 7, player.y - 46, player.status === "trapped" ? `${number}: ${Math.ceil(player.trappedSeconds)}s` : String(number));
+      if (player.status === "trapped") this.label(player.x + map.tileSize * .62, player.y - map.tileSize * .95, `${Math.ceil(player.trappedSeconds)}s`);
     }
   }
 }
