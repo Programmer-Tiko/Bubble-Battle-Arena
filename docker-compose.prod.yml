@@ -1,0 +1,19 @@
+# Deployed server only. Used ON TOP of docker-compose.yml:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# Local development and grading still use plain `docker compose up` (HTTP on localhost:8080).
+#
+# Needs a .env file on the server (never committed) with at least:
+#   POSTGRES_PASSWORD=<long random password>
+#   ALLOWED_ORIGINS=https://<your domain>
+#   COOKIE_SECURE=true
+
+services:
+  nginx:
+    ports:
+      # Added to the 8080 mapping from docker-compose.yml. Port 80 only redirects to HTTPS.
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.prod.conf:/etc/nginx/nginx.conf:ro
+      # Let's Encrypt certificate from Certbot on the server (read-only, never in the repo)
+      - /etc/letsencrypt:/etc/letsencrypt:ro
