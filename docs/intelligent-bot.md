@@ -1,10 +1,10 @@
-﻿# Intelligent game bot — proposed Objective 4
+﻿# Intelligent game bot — Objective 4
 
-This feature is proposed for Objective 4; course eligibility requires instructor confirmation. A shortest spatial path can lead a player through a tile that is safe now but dangerous when the player arrives, or leave no exit after a bomb is placed. The bot accounts for explosion timing and replans as the arena changes.
+This implemented feature is our Objective 4 candidate; course eligibility requires instructor evaluation. A shortest spatial path can lead a player through a tile that is safe now but dangerous when the player arrives, or leave no exit after a bomb is placed. The bot accounts for explosion timing and replans as the arena changes.
 
 ## Architecture and algorithms
 
-The authoritative server gives each bot a reserved player slot and a `BotController`. It reads detached game snapshots and sends ordinary `setInput` and `placeBomb` commands to the same engine used for human actions. Bots cannot be claimed by clients. The development launcher is loopback-only and disabled in production; a future authenticated Room Manager must allocate and authorize roster entries itself.
+The authoritative server gives each bot a reserved player slot and a `BotController`. It reads detached game snapshots and sends ordinary `setInput` and `placeBomb` commands to the same engine used for human actions. Bots cannot be claimed by clients. The authenticated Room Manager allocates bot seats for multiplayer matches; the separate development launcher is loopback-only and disabled in production.
 
 `HazardMap` predicts active explosion intervals and known bomb fuses. It follows chain reactions in engine order and updates its detached wall map when blasts destroy walls, sharing the engine's blast traversal. It cannot predict future bombs or player choices. A time-expanded A* state is `(x, y, t)`, with cardinal movement and waiting transitions. Edges cost elapsed time; Manhattan distance times discretized tile traversal time is an admissible heuristic for a fixed destination, and the escape search uses zero heuristic. Both endpoint tiles must remain safe during a transition. Current movement speed, boots, slowdown, active ground hazards, conservative bomb obstacles, and initial centering time are considered. Forced slides are left to the engine.
 
@@ -26,6 +26,31 @@ Creating another session fills the Session ID field but keeps the existing conne
 For a deterministic fallback run `npm.cmd run demo:bot`. This headless fixture initializes an open arena with a known bomb threat, then advances the real engine using controller commands. It prints the controller's state, path, danger interval, position, and final status. It changes fixture positions only during setup, not during bot execution.
 
 A two-minute presentation can introduce why timing matters (20 seconds), show a live bot and enable the danger/path overlay (35 seconds), place a bomb and explain its retreat (25 seconds), show safe bot placement if it occurs (15 seconds), and present the controlled comparison below (25 seconds). Use the headless fallback if the live match does not produce a clear threat.
+
+## Presentation: Objective 4
+
+### Slide content — Bot AI / Objective 4
+
+- Server-controlled opponents use rule-based planning and the same game rules as players.
+- A hazard map predicts known bomb blasts, timing, walls, and chain reactions.
+- Time-expanded A* searches **where and when** to move or wait.
+- Bots escape danger, seek upgrades or opponents, and check escape routes before bombing.
+- Difficulty changes planning budgets and frequency; the system replans as the arena changes.
+
+### Speaker notes (approximately 60–90 seconds)
+
+We created bots so people can play a full match even when there are not enough human players. These bots run on the server and play by the same rules as everyone else.
+
+A basic pathfinder might find the shortest route across the map, but in our game a tile that is safe now could be dangerous a few seconds later. Our bot uses a time-expanded version of A*. It searches not only where to move, but also when to arrive, and it can wait or choose another route. Before searching, it predicts the blast areas and timing of bombs already on the map, including chain reactions and walls that can block a blast.
+
+The bot also chooses between escaping, looking for upgrades, approaching opponents, and placing a bomb when it has a planned way out. One challenge was keeping the predictions useful as the arena changes: a new bomb or a destroyed crate can invalidate a route. The controller responds by replanning, but its search has limits and it cannot know what a player will do next. That combination of prediction, planning, and adapting makes it more interesting than a bot that just moves randomly.
+
+### Live demo plan
+
+1. Open the deployed game, log in, and create a room with AI opponents and a chosen difficulty. Start a valid match.
+2. Watch the bots navigate the arena and move around crates. Point out that your character follows your inputs while bot decisions run on the server.
+3. If an opportunity arises, place a bomb near a bot and observe its response; a bot may also place a bomb near a crate. Behavior depends on the current arena, so do not promise a particular move.
+4. If no clear example appears, explain that the controller predicts known blast timing and searches for a safe route, then re-evaluates when the arena changes. Use the slide as the backup.
 
 ## Controlled baseline evaluation
 
@@ -71,4 +96,4 @@ After the recovery change, another short local four-session/eight-bot run measur
 
 Run `npm.cmd test`, `npm.cmd run test:integration`, `npm.cmd run typecheck`, `npm.cmd run build`, `npm.cmd run demo:bot`, and `npm.cmd run benchmark:bot`. Integration tests cover engine behavior, human/spectator sessions, status restrictions, team safety, debugging opt-in, and difficulty preserving engine stats. The Vite build may report its existing large-bundle warning.
 
-The bot has finite horizons, conservative collision assumptions, no rescue targeting or consumable strategy, and limited ability to anticipate moving opponents. Difficulty and debug options are development integration points, not a replacement for trusted lobby/authentication. A live game may not show every desired behavior during a short presentation.
+The bot has finite horizons, conservative collision assumptions, no rescue targeting or consumable strategy, and limited ability to anticipate moving opponents. Difficulty is selected in room settings; the debug overlay is a development-only tool, not a replacement for trusted lobby/authentication. A live game may not show every desired behavior during a short presentation.
