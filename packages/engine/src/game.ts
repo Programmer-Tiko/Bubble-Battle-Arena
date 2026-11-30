@@ -1,13 +1,16 @@
 import type { BombState, GameSnapshot, GameState, MovementInput, ItemType, TrapType, GroundItem } from "@bubble/shared";
-import { DEFAULT_MAP_CONFIG, generateMap, type MapConfig } from "./map.js";
+import { generateMap, type MapConfig } from "./map.js";
 import { seededRandom } from "./random.js";
 import { DEFAULT_MOVEMENT_CONFIG, movePlayer, type MovementConfig } from "./movement.js";
 import { visitBlast } from "./blast.js";
 
 const IDLE: MovementInput = { up: false, down: false, left: false, right: false };
+const freshRandom = () => globalThis.crypto?.getRandomValues
+  ? globalThis.crypto.getRandomValues(new Uint32Array(1))[0] / 0x100000000
+  : Math.random();
 /** Provisional values until the team agrees on limits and visual duration. */
 export interface MatchConfig { mode: "ffa" | "team"; teams?: Record<string, string>; timeLimitSeconds?: number }
-export interface ItemConfig { initialOtherPerType: number; chargesPerHazard: number }
+export interface ItemConfig { /** @deprecated Initial loot now uses weighted box occupancy. */ initialOtherPerType: number; chargesPerHazard: number }
 export const DEFAULT_ITEM_CONFIG: ItemConfig = { initialOtherPerType: 2, chargesPerHazard: 1 };
 export interface BombConfig { fuseSeconds: number; explosionSeconds: number; initialCapacity: number; maxCapacity: number; maxRange: number; stopAtDestructible: boolean; repeatedHit: "ignore" | "reset" | "eliminate" }
 export const DEFAULT_BOMB_CONFIG: BombConfig = { fuseSeconds: 3, explosionSeconds: 0.3, initialCapacity: 1, maxCapacity: 8, maxRange: 8, stopAtDestructible: true, repeatedHit: "ignore" };
@@ -21,9 +24,12 @@ export class Game {
   private itemConfig: ItemConfig;
   private upgrades = new Map<string, { capacity: number; range: number }>();
   private nextBombId = 0;
+  private bombEscape = new Map<number, Set<string>>();
   private nextItemId = 0;
+  private hiddenLoot = new Map<number, ItemType>();
   private supplyRandom: () => number;
   private nextSupplyIndex = 0;
+  private pendingSupply: { x: number; y: number }[] | null = null;
   private hitExplosions = new Map<number, Set<string>>();
   private match?: MatchConfig;
   constructor(playerIds: string[], mapConfig: Partial<MapConfig> = {}, movementConfig: Partial<MovementConfig> = {}, bombConfig: Partial<BombConfig> = {}, match?: MatchConfig, itemConfig: Partial<ItemConfig> = {}) {
@@ -43,7 +49,9 @@ export class Game {
       }
       this.match = { ...match, teams: match.teams && { ...match.teams } };
     }
-    this.supplyRandom = seededRandom((mapConfig.seed ?? DEFAULT_MAP_CONFIG.seed) ^ 0x5a17b411);
+    // Explicit seeds retain reproducible simulations; ordinary matches need fresh,
+    // private randomness rather than the fixed default map seed.
+    this.supplyRandom = mapConfig.seed === undefined ? freshRandom : seededRandom(mapConfig.seed ^ 0x5a17b411);
     const { map, spawns } = generateMap({ ...mapConfig, playerCount: playerIds.length });
     this.movement = { ...DEFAULT_MOVEMENT_CONFIG, ...movementConfig };
     if (!Number.isFinite(this.movement.speed) || this.movement.speed < 0 || !Number.isFinite(this.movement.timestepSeconds) || this.movement.timestepSeconds <= 0 ||
@@ -58,13 +66,68 @@ export class Game {
         !Number.isInteger(b.initialCapacity) || b.initialCapacity < 1 || !Number.isInteger(b.maxCapacity) || b.maxCapacity < b.initialCapacity ||
         !Number.isInteger(b.maxRange) || b.maxRange < 1 || typeof b.stopAtDestructible !== "boolean" || !["ignore", "reset", "eliminate"].includes(b.repeatedHit)) throw new RangeError("Invalid bomb configuration");
     for (const id of playerIds) this.upgrades.set(id, { capacity: b.initialCapacity, range: 1 });
-    this.state = { tick: 0, elapsedSeconds: 0, result: null, map, bombs: [], explosions: [], players: playerIds.map((id, i) => ({ id, teamId: match?.mode === "team" ? match.teams![id] : id, x: (spawns[i].x + 0.5) * map.tileSize, y: (spawns[i].y + 0.5) * map.tileSize, status: "alive", trappedSeconds: 0, boots: 0, capacityUpgrades: 0, rangeUpgrades: 0, inventory: Array(5).fill(null), slowSeconds: 0, slide: null, direction: { ...IDLE } })), items: [], balloon: null };
-    // Provisional initial distribution: four boots and a configurable supply of other items.
-    const available = map.tiles.flat().filter(t => t.type === "floor" && !spawns.some(p => Math.abs(p.x - t.x) + Math.abs(p.y - t.y) <= 1));
-    for (const tile of map.tiles.flat()) if (tile.type === "floor" && !available.includes(tile)) available.push(tile);
-    const types: ItemType[] = ["boots", "boots", "boots", "boots"];
-    for (const type of ["capacity", "range", "banana", "slowdown"] as const) for (let i = 0; i < this.itemConfig.initialOtherPerType; i++) types.push(type);
-    for (const type of types) { const tile = available.shift(); if (tile) this.addItem(type, tile.x, tile.y, "pickup"); }
+    this.state = { tick: 0, elapsedSeconds: 0, result: null, map, bombs: [], explosions: [], players: playerIds.map((id, i) => ({ id, teamId: match?.mode === "team" ? match.teams![id] : id, x: (spawns[i].x + 0.5) * map.tileSize, y: (spawns[i].y + 0.5) * map.tileSize, status: "alive", trappedSeconds: 0, boots: 0, capacityUpgrades: 0, rangeUpgrades: 0, inventory: Array(5).fill(null), slowSeconds: 0, slide: null, direction: { ...IDLE } })), items: [], balloon: null, supplyPreview: null };
+    // Use a separate stream so initial placement cannot alter balloon drops.
+    const itemRandom = seededRandom((mapConfig.seed === undefined ? Math.floor(freshRandom() * 0x100000000) : mapConfig.seed) ^ 0x317e6a21);
+    const available = map.tiles.flat().filter(t => t.type === "destructible");
+    const count = Math.round(available.length * .3);
+    const types: ItemType[] = Array.from({ length: count }, () => {
+      const roll = itemRandom();
+      return roll < .20 ? "boots" : roll < .45 ? "capacity" : roll < .70 ? "range" : roll < .85 ? "banana" : "slowdown";
+    });
+    // Keep a small number of boots for spatial balancing when the sample is sparse.
+    const minimumBoots = Math.min(4, Math.ceil(count * .2));
+    let bootsNeeded = minimumBoots - types.filter(type => type === "boots").length;
+    for (let i = 0; i < types.length && bootsNeeded > 0; i++) if (types[i] !== "boots") { types[i] = "boots"; bootsNeeded--; }
+    // Shuffling candidates makes tie-breaking and the remaining box selection seeded.
+    for (let i = available.length - 1; i > 0; i--) { const j = Math.floor(itemRandom() * (i + 1)); [available[i], available[j]] = [available[j], available[i]]; }
+    // Estimate distances after boxes are cleared, but never through permanent walls.
+    const cell = (x: number, y: number) => y * map.width + x;
+    const distances = spawns.map(spawn => {
+      const dist = new Int32Array(map.width * map.height).fill(-1), queue = [cell(spawn.x, spawn.y)];
+      dist[queue[0]] = 0;
+      for (let q = 0; q < queue.length; q++) {
+        const at = queue[q], x = at % map.width, y = Math.floor(at / map.width);
+        for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+          const nx = x + dx, ny = y + dy, next = cell(nx, ny);
+          const tile = map.tiles[ny]?.[nx];
+          if (tile && tile.type !== "indestructible" && dist[next] < 0) { dist[next] = dist[at] + 1; queue.push(next); }
+        }
+      }
+      return dist;
+    });
+    const candidates = [...available];
+    const bootTiles = candidates.slice(0, Math.min(4, types.filter(type => type === "boots").length));
+    const score = () => {
+      let worst = 0, closest = Infinity, total = 0;
+      for (const dist of distances) {
+        let nearest = Infinity;
+        for (const t of bootTiles) { const d = dist[cell(t.x, t.y)]; if (d >= 0) nearest = Math.min(nearest, d); }
+        if (!Number.isFinite(nearest)) nearest = map.width * map.height;
+        worst = Math.max(worst, nearest); closest = Math.min(closest, nearest); total += nearest;
+      }
+      return [2 * worst + (worst - closest), total];
+    };
+    // Coordinate descent is bounded and keeps equal-score random tie order.
+    for (let pass = 0; pass < 3; pass++) for (let i = 0; i < bootTiles.length; i++) {
+      let best = bootTiles[i], [bestWorst, bestTotal] = score();
+      for (const candidate of candidates) {
+        if (bootTiles.some((t, j) => j !== i && t === candidate)) continue;
+        bootTiles[i] = candidate;
+        const [worst, total] = score();
+        if (worst < bestWorst || (worst === bestWorst && total < bestTotal)) { best = candidate; bestWorst = worst; bestTotal = total; }
+      }
+      bootTiles[i] = best;
+    }
+    for (const t of bootTiles) {
+      available.splice(available.indexOf(t), 1); this.hiddenLoot.set(cell(t.x, t.y), "boots");
+    }
+    let balancedBoots = bootTiles.length;
+    for (const type of types) {
+      if (type === "boots" && balancedBoots > 0) { balancedBoots--; continue; }
+      const t = available.pop()!;
+      this.hiddenLoot.set(cell(t.x, t.y), type);
+    }
   }
   setInput(playerId: string, input: MovementInput): void {
     if (!this.state.players.some(p => p.id === playerId)) throw new RangeError("Unknown player");
@@ -74,32 +137,35 @@ export class Game {
   private addItem(type: ItemType, x: number, y: number, kind: GroundItem["kind"], ownerId?: string): void {
     this.state.items.push({ id: this.nextItemId++, type, x, y, kind, ownerId, active: kind !== "trap" });
   }
-  /** A bounded selection from currently free floor tiles. Fewer than four means no drop. */
-  private spawnSupply(startedAt: number): void {
-    this.state.balloon = { startedAt, durationSeconds: 20 };
-    const size = this.state.map.tileSize;
-    const tiles = this.state.map.tiles.flat().filter(tile => tile.type === "floor" &&
-      !this.state.items.some(item => item.x === tile.x && item.y === tile.y) &&
-      !this.state.bombs.some(bomb => bomb.x === tile.x && bomb.y === tile.y) &&
-      !this.state.players.some(player => player.status !== "eliminated" && Math.floor(player.x / size) === tile.x && Math.floor(player.y / size) === tile.y));
-    if (tiles.length < 4) return;
+  /** Select floor tiles uniformly without replacement, regardless of occupants or danger. */
+  private selectSupplyTiles(): { x: number; y: number }[] {
+    const tiles = this.state.map.tiles.flat().filter(tile => tile.type === "floor");
     const count = Math.min(4 + Math.floor(this.supplyRandom() * 3), tiles.length);
-    const types: ItemType[] = ["boots", "capacity", "range", "banana", "slowdown"];
-    const chosen: ItemType[] = [];
     for (let i = 0; i < count; i++) {
       const j = i + Math.floor(this.supplyRandom() * (tiles.length - i));
       [tiles[i], tiles[j]] = [tiles[j], tiles[i]];
-      chosen.push(types[Math.floor(this.supplyRandom() * types.length)]);
     }
-    // Guarantee diversity without retry loops or biasing every event to a fixed category.
-    if (chosen.every(type => type === chosen[0])) {
+    return tiles.slice(0, count).map(({ x, y }) => ({ x, y }));
+  }
+  private announceSupply(scheduledAt: number): void {
+    this.pendingSupply = this.selectSupplyTiles();
+    this.state.supplyPreview = { announcedAt: this.state.elapsedSeconds, scheduledAt, tiles: this.pendingSupply.map(tile => ({ ...tile })) };
+  }
+  private spawnSupply(startedAt: number): void {
+    this.state.balloon = { startedAt, durationSeconds: 20 };
+    const tiles = this.pendingSupply ?? this.selectSupplyTiles();
+    const types: ItemType[] = ["boots", "capacity", "range", "banana", "slowdown"];
+    const chosen = tiles.map(() => types[Math.floor(this.supplyRandom() * types.length)]);
+    if (chosen.length > 1 && chosen.every(type => type === chosen[0])) {
       const first = types.indexOf(chosen[0]);
-      chosen[count - 1] = types[(first + 1 + Math.floor(this.supplyRandom() * (types.length - 1))) % types.length];
+      chosen[chosen.length - 1] = types[(first + 1 + Math.floor(this.supplyRandom() * (types.length - 1))) % types.length];
     }
-    for (let i = 0; i < count; i++) {
-      this.addItem(chosen[i], tiles[i].x, tiles[i].y, "pickup");
+    tiles.forEach((tile, index) => {
+      this.addItem(chosen[index], tile.x, tile.y, "pickup");
       this.state.items[this.state.items.length - 1].supplyDroppedAt = startedAt;
-    }
+    });
+    this.pendingSupply = null;
+    this.state.supplyPreview = null;
   }
   /** Place one inventory charge on the current tile. Slots are zero-based. */
   useItem(playerId: string, slot: number): boolean {
@@ -134,9 +200,11 @@ export class Game {
     for (const [type, count] of [["boots", p.boots], ["capacity", p.capacityUpgrades], ["range", p.rangeUpgrades]] as const)
       for (let i = 0; i < count; i++) types.push({ type, kind: "pickup" });
     for (const slot of p.inventory) if (slot) for (let i = 0; i < slot.charges; i += this.itemConfig.chargesPerHazard) types.push({ type: slot.type, kind: "hazard" });
-    const size = this.state.map.tileSize, px = Math.floor(p.x / size), py = Math.floor(p.y / size);
-    const tiles = this.state.map.tiles.flat().filter(t => t.type === "floor" && !this.state.bombs.some(b => b.x === t.x && b.y === t.y) && !this.state.items.some(i => i.x === t.x && i.y === t.y) && !this.state.players.some(other => other.status !== "eliminated" && Math.floor(other.x / size) === t.x && Math.floor(other.y / size) === t.y))
-      .sort((a, b) => (Math.abs(a.x-px)+Math.abs(a.y-py)) - (Math.abs(b.x-px)+Math.abs(b.y-py)) || a.y-b.y || a.x-b.x);
+    const size = this.state.map.tileSize;
+    const tiles = this.state.map.tiles.flat().filter(t => t.type === "floor" && !this.state.bombs.some(b => b.x === t.x && b.y === t.y) && !this.state.items.some(i => i.x === t.x && i.y === t.y) && !this.state.players.some(other => other.status !== "eliminated" && Math.floor(other.x / size) === t.x && Math.floor(other.y / size) === t.y));
+    for (let i = tiles.length - 1; i > 0; i--) {
+      const j = Math.floor(freshRandom() * (i + 1)); [tiles[i], tiles[j]] = [tiles[j], tiles[i]];
+    }
     // Multiple drops share valid tiles when there are more drops than free tiles.
     for (let i = 0; i < types.length && tiles.length; i++) this.addItem(types[i].type, tiles[i % tiles.length].x, tiles[i % tiles.length].y, types[i].kind);
     p.boots = p.capacityUpgrades = p.rangeUpgrades = 0; p.inventory = Array(5).fill(null);
@@ -156,8 +224,15 @@ export class Game {
     if (player.status !== "alive" || this.state.result) return false;
     const x = Math.floor(player.x / this.state.map.tileSize), y = Math.floor(player.y / this.state.map.tileSize);
     if (this.state.bombs.some(b => b.x === x && b.y === y) || this.state.bombs.filter(b => b.ownerId === playerId).length >= stats.capacity) return false;
-    this.state.bombs.push({ id: this.nextBombId++, ownerId: playerId, x, y, remainingSeconds: this.bombConfig.fuseSeconds, range: stats.range });
+    const bomb = { id: this.nextBombId++, ownerId: playerId, x, y, remainingSeconds: this.bombConfig.fuseSeconds, range: stats.range };
+    this.state.bombs.push(bomb);
+    this.bombEscape.set(bomb.id, new Set(this.state.players.filter(p => this.overlapsBomb(p, bomb)).map(p => p.id)));
     return true;
+  }
+  private overlapsBomb(player: { x: number; y: number }, bomb: { x: number; y: number }): boolean {
+    const size = this.state.map.tileSize, r = this.movement.playerRadius;
+    return player.x + r > bomb.x * size && player.x - r < (bomb.x + 1) * size &&
+      player.y + r > bomb.y * size && player.y - r < (bomb.y + 1) * size;
   }
   private detonate(initial: BombState): void {
     const queue = [initial];
@@ -165,13 +240,20 @@ export class Game {
     for (let i = 0; i < queue.length; i++) {
       const bomb = queue[i];
       this.state.bombs = this.state.bombs.filter(b => b.id !== bomb.id);
+      this.bombEscape.delete(bomb.id);
       const blast = (x: number, y: number): boolean => {
         const tile = this.state.map.tiles[y]?.[x];
         if (!tile || tile.type === "indestructible") return false;
         this.state.explosions.push({ id: bomb.id, x, y, remainingSeconds: this.bombConfig.explosionSeconds });
         const chained = this.state.bombs.find(b => b.x === x && b.y === y);
         if (chained && !pending.has(chained.id)) { pending.add(chained.id); queue.push(chained); }
-        if (tile.type === "destructible") { tile.type = "floor"; return !this.bombConfig.stopAtDestructible; }
+        if (tile.type === "destructible") {
+          tile.type = "floor";
+          const key = y * this.state.map.width + x;
+          const loot = this.hiddenLoot.get(key);
+          if (loot) { this.hiddenLoot.delete(key); this.addItem(loot, x, y, "pickup"); }
+          return !this.bombConfig.stopAtDestructible;
+        }
         return true;
       };
       visitBlast(bomb.x, bomb.y, bomb.range, blast);
@@ -180,16 +262,17 @@ export class Game {
   /** Advance exactly one configured fixed timestep. */
   step(): void {
     if (this.state.result) return;
+    for (const id of this.bombEscape.keys()) if (!this.state.bombs.some(b => b.id === id)) this.bombEscape.delete(id);
     const before = this.state.players.map(p => ({ ...p }));
     this.state.players = this.state.players.map(p => {
       if (p.status !== "alive") return p;
       const input = p.slide ?? this.inputs.get(p.id) ?? IDLE;
       if (!p.slide && (Number(input.right) !== Number(input.left) || Number(input.down) !== Number(input.up))) p.direction = { ...input };
       const speed = this.movement.speed * (p.slowSeconds > 0 ? 0.5 : 1 + p.boots * 0.1);
-      // Bombs are solid during forced slides; the starting tile remains escapable.
-      const map = p.slide ? structuredClone(this.state.map) : this.state.map;
-      if (p.slide) for (const b of this.state.bombs) if (Math.floor(p.x / map.tileSize) !== b.x || Math.floor(p.y / map.tileSize) !== b.y) map.tiles[b.y][b.x].type = "indestructible";
-      const moved = movePlayer(p, input, map, { ...this.movement, speed });
+      for (const b of this.state.bombs) if (!this.overlapsBomb(p, b)) this.bombEscape.get(b.id)?.delete(p.id);
+      const obstacles = this.state.bombs.filter(b => !this.bombEscape.get(b.id)?.has(p.id));
+      const moved = movePlayer(p, input, this.state.map, { ...this.movement, speed }, obstacles);
+      for (const b of this.state.bombs) if (!this.overlapsBomb(moved, b)) this.bombEscape.get(b.id)?.delete(p.id);
       if (p.slide && Math.hypot(moved.x-p.x, moved.y-p.y) + 1e-8 < speed * this.movement.timestepSeconds) moved.slide = null;
       return moved;
     });
@@ -271,10 +354,14 @@ export class Game {
     }
     if (this.state.balloon && this.state.elapsedSeconds >= this.state.balloon.startedAt + this.state.balloon.durationSeconds) this.state.balloon = null;
     const schedule = [180, 360, 540];
-    while (!this.state.result && this.nextSupplyIndex < schedule.length && this.state.elapsedSeconds + 1e-9 >= schedule[this.nextSupplyIndex]) {
-      this.spawnSupply(schedule[this.nextSupplyIndex++]);
+    if (this.state.result) { this.pendingSupply = null; this.state.supplyPreview = null; this.state.balloon = null; }
+    while (!this.state.result && this.nextSupplyIndex < schedule.length) {
+      const scheduledAt = schedule[this.nextSupplyIndex];
+      if (!this.state.supplyPreview && this.state.elapsedSeconds + 1e-9 >= scheduledAt - 1) this.announceSupply(scheduledAt);
+      if (this.state.elapsedSeconds + 1e-9 < scheduledAt) break;
+      this.spawnSupply(scheduledAt); this.nextSupplyIndex++;
     }
   }
-  /** Return a detached public copy so consumers cannot mutate the simulation. */
+  /** Return a detached authoritative copy; hidden loot is kept outside game state. */
   getSnapshot(): GameSnapshot { return structuredClone(this.state); }
 }
