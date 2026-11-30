@@ -8,16 +8,18 @@ export interface ArenaMap { width: number; height: number; tileSize: number; til
 export type ItemType = "boots" | "capacity" | "range" | "banana" | "slowdown";
 export type TrapType = "banana" | "slowdown";
 export interface InventorySlot { type: TrapType; charges: number }
-export interface GroundItem { id: number; type: ItemType; x: number; y: number; kind: "pickup" | "hazard" | "trap"; ownerId?: string; active: boolean; supplyDroppedAt?: number }
+export interface GroundItem { id: number; type: ItemType; x: number; y: number; kind: "pickup" | "hazard" | "trap"; ownerId?: string; active: boolean; supplyDroppedAt?: number; quantity?: number }
 export interface PlayerState { boots: number; capacityUpgrades: number; rangeUpgrades: number; inventory: (InventorySlot | null)[]; slowSeconds: number; slide: MovementInput | null; direction: MovementInput; id: string; teamId: string; x: number; y: number; status: "alive" | "trapped" | "eliminated"; trappedSeconds: number }
 /** Directional intent suitable for either WASD or arrow keys. */
 export interface MovementInput { up: boolean; down: boolean; left: boolean; right: boolean }
 export interface BombState { id: number; ownerId: string; x: number; y: number; remainingSeconds: number; range: number }
 export interface ExplosionState { id: number; x: number; y: number; remainingSeconds: number }
-export interface BalloonState { startedAt: number; durationSeconds: number }
+export interface SupplyDrop { id: number; type: ItemType; x: number; y: number; releaseAt: number; landAt: number; landed: boolean }
+export interface BalloonState { startedAt: number; durationSeconds: number; drops: SupplyDrop[] }
 export type MatchResult = { kind: "winner"; teamId: string } | { kind: "draw" };
-export interface GameState { tick: number; elapsedSeconds: number; result: MatchResult | null; map: ArenaMap; players: PlayerState[]; bombs: BombState[]; explosions: ExplosionState[]; items: GroundItem[]; balloon: BalloonState | null }
-export interface GameSnapshot extends GameState {}
+export interface SupplyPreview { announcedAt: number; scheduledAt: number; tiles: { x: number; y: number }[] }
+export interface GameState { tick: number; elapsedSeconds: number; result: MatchResult | null; map: ArenaMap; players: PlayerState[]; bombs: BombState[]; explosions: ExplosionState[]; items: GroundItem[]; balloon: BalloonState | null; supplyPreview?: SupplyPreview | null }
+export interface GameSnapshot extends GameState { cosmetics?: { players: Record<string, AppearanceId | null>; bombs: Record<number, "basketball"> } }
 
 /** Development protocol: clients submit intent only, never gameplay state or identity. */
 export type SessionMode = "ffa" | "team";

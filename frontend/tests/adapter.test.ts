@@ -6,6 +6,7 @@ describe("local game adapter", () => {
   it("advances only complete fixed ticks and leaves authority in the engine", () => {
     const adapter = new LocalGameAdapter();
     const initial = adapter.snapshot();
+    expect([initial.map.width, initial.map.height]).toEqual([28, 18]);
     adapter.setInput(right);
     adapter.advance(10);
     expect(adapter.snapshot().tick).toBe(0);

@@ -10,8 +10,10 @@ export function isSnapshot(value: unknown): value is GameSnapshot {
   if (!value.map.tiles.every(row => Array.isArray(row) && row.every(tile => record(tile) && finite(tile.x) && finite(tile.y) && ["floor", "destructible", "indestructible"].includes(String(tile.type))))) return false;
   if (!value.players.every(p => record(p) && typeof p.id === "string" && typeof p.teamId === "string" && finite(p.x) && finite(p.y) && ["alive", "trapped", "eliminated"].includes(String(p.status)) && finite(p.trappedSeconds) && Array.isArray(p.inventory) && p.inventory.every((s: unknown) => s === null || (record(s) && ["banana", "slowdown"].includes(String(s.type)) && finite(s.charges))))) return false;
   if (!value.bombs.every(b => record(b) && finite(b.x) && finite(b.y)) || !value.explosions.every(e => record(e) && finite(e.x) && finite(e.y))) return false;
-  if (!value.items.every(i => record(i) && finite(i.x) && finite(i.y) && ["boots", "capacity", "range", "banana", "slowdown"].includes(String(i.type)) && ["pickup", "hazard", "trap"].includes(String(i.kind)) && typeof i.active === "boolean" && (i.supplyDroppedAt === undefined || finite(i.supplyDroppedAt)))) return false;
-  if (value.balloon !== null && (!record(value.balloon) || !finite(value.balloon.startedAt) || !finite(value.balloon.durationSeconds) || (value.balloon.durationSeconds as number) <= 0)) return false;
+  if (!value.items.every(i => record(i) && finite(i.x) && finite(i.y) && ["boots", "capacity", "range", "banana", "slowdown"].includes(String(i.type)) && ["pickup", "hazard", "trap"].includes(String(i.kind)) && typeof i.active === "boolean" && (i.supplyDroppedAt === undefined || finite(i.supplyDroppedAt)) && (i.quantity === undefined || (Number.isSafeInteger(i.quantity) && (i.quantity as number) > 0)))) return false;
+  if (value.balloon !== null && (!record(value.balloon) || !finite(value.balloon.startedAt) || !finite(value.balloon.durationSeconds) || (value.balloon.durationSeconds as number) <= 0 ||
+    !Array.isArray(value.balloon.drops) || !value.balloon.drops.every((d: unknown) => record(d) && Number.isSafeInteger(d.id) && finite(d.x) && finite(d.y) &&
+      ["boots", "capacity", "range", "banana", "slowdown"].includes(String(d.type)) && finite(d.releaseAt) && finite(d.landAt) && (d.landAt as number) > (d.releaseAt as number) && typeof d.landed === "boolean"))) return false;
   return value.result === null || (record(value.result) && (value.result.kind === "draw" || (value.result.kind === "winner" && typeof value.result.teamId === "string")));
 }
 

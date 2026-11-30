@@ -12,6 +12,30 @@ function fixture() {
 }
 
 describe("hazard prediction", () => {
+  it.each([0.1, 0.2])("matches crate blocking for a second blast at %s seconds", secondFuse => {
+    const { game, state } = fixture();
+    state.players[1].x = 8.5 * state.map.tileSize;
+    state.map.tiles[5][7].type = "destructible";
+    state.bombs.push(
+      { id: 1, ownerId: "a", x: 7, y: 3, remainingSeconds: 0.1, range: 2 },
+      { id: 2, ownerId: "b", x: 4, y: 5, remainingSeconds: secondFuse, range: 12 },
+    );
+    const hazard = new HazardMap(game.getSnapshot(), DEFAULT_BOMB_CONFIG, 0.1);
+    expect(hazard.isDangerous(8, 5, secondFuse)).toBe(secondFuse > 0.1);
+    game.step(); if (secondFuse > 0.1) game.step();
+    expect(state.explosions.some(e => e.x === 8 && e.y === 5)).toBe(hazard.isDangerous(8, 5, secondFuse));
+    expect(state.players[1].status).toBe(secondFuse > 0.1 ? "trapped" : "alive");
+  });
+  it("predicts large ranges through the arena without crossing walls", () => {
+    const { game, state } = fixture();
+    for (let i = 0; i < 30; i++) game.upgradeBomb("a", "range");
+    state.map.tiles[5][17].type = "indestructible";
+    expect(game.placeBomb("a")).toBe(true);
+    const hazard = new HazardMap(game.getSnapshot(), DEFAULT_BOMB_CONFIG, .1);
+    expect(hazard.isDangerous(16, 5, 3)).toBe(true);
+    expect(hazard.isDangerous(17, 5, 3)).toBe(false);
+    expect(hazard.isDangerous(18, 5, 3)).toBe(false);
+  });
   it("matches real engine blast and explosion timing", () => {
     const { game } = fixture(); game.placeBomb("a");
     const hazard = new HazardMap(game.getSnapshot(), DEFAULT_BOMB_CONFIG, 0.1);

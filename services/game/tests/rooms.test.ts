@@ -233,6 +233,19 @@ describe("match runner", () => {
     ...overrides,
   });
 
+  it("replicates trusted lobby appearances by authoritative player ID", () => {
+    const match = new Match(request({ players: [
+      { subject: "1", username: "alice", teamId: null, appearanceId: "basketball-star" },
+      { subject: "2", username: "bob", teamId: null, appearanceId: null },
+    ] }), { onSnapshot: () => {}, onFinished: () => {} }, { autoTick: false });
+    const alice = match.seatOf("1")!.playerId, bob = match.seatOf("2")!.playerId;
+    expect(match.snapshot().cosmetics?.players).toEqual({ [alice]: "basketball-star", [bob]: null });
+    expect(match.placeBomb("1")).toBe(true);
+    match.tick();
+    const snapshot = match.snapshot();
+    expect(snapshot.cosmetics?.players[alice]).toBe("basketball-star");
+    expect(snapshot.cosmetics?.bombs[snapshot.bombs[0].id]).toBe("basketball");
+  });
   it("maps accounts to opaque engine IDs and ignores accounts not in the roster", () => {
     const match = new Match(request(), { onSnapshot: () => {}, onFinished: () => {} }, { autoTick: false });
     const seat = match.seatOf("1")!;
