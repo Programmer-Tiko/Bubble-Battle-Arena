@@ -19,6 +19,11 @@ export function bombAppearance(snapshot: GameSnapshot, bomb: { x: number; y: num
 export function visibleItems(snapshot: GameSnapshot) {
   return snapshot.items.map(item => ({ ...item, position: tileCenter(item.x, item.y, snapshot.map.tileSize) }));
 }
+/** Pickups retain the same size in flight and on crowded or empty tiles. */
+export const PICKUP_SCALE = .84;
+export function groundItemScale(kind: GameSnapshot["items"][number]["kind"], crowded: boolean): number {
+  return kind === "pickup" || !crowded ? PICKUP_SCALE : .5;
+}
 /** Cycle stacked icons while keeping every displayed object at its tile centre. */
 export function displayItems(snapshot: GameSnapshot, now: number) {
   const items = visibleItems(snapshot), groups = new Map<string, typeof items>();

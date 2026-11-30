@@ -1,7 +1,7 @@
 ﻿import Phaser from "phaser";
 import type { GameSnapshot, PlayerState } from "@bubble/shared";
 import { createArt } from "./art";
-import { bombAppearance, displayItems, fallingSupplies, supplyBalloon, supplyMarkers, visibleBombs } from "./visual-model";
+import { bombAppearance, displayItems, fallingSupplies, groundItemScale, PICKUP_SCALE, supplyBalloon, supplyMarkers, visibleBombs } from "./visual-model";
 import { basketballFrame, basketballProp, basketballSpriteSize, characterMotion, CharacterTransitions, facingFromInput, type Facing } from "./character-animation";
 
 const namedColors: Record<string, number> = { red: 0xe983a1, blue: 0x6394d1, green: 0x60b7a2, yellow: 0xdec36c };
@@ -87,10 +87,10 @@ export class ArenaRenderer {
       this.image("markers", "landing", marker.x, marker.y, size, 2).setAlpha(.95);
     }
     for (const drop of fallingSupplies(snapshot)) {
-      this.image("items", `item-${drop.type}`, drop.x, drop.y, size * .84, 17);
+      this.image("items", `item-${drop.type}`, drop.x, drop.y, size * PICKUP_SCALE, 17);
     }
     for (const { item, count, crowded } of displayItems(snapshot, now)) {
-      const sprite = this.image("items", `item-${item.type}`, item.position.x, item.position.y, size * (crowded ? .5 : .84), crowded ? 12 : 5);
+      const sprite = this.image("items", `item-${item.type}`, item.position.x, item.position.y, size * groundItemScale(item.kind, crowded), crowded ? 12 : 5);
       if (item.kind !== "pickup") {
         sprite.setAlpha(item.kind === "trap" && !item.active ? .62 : 1);
         this.rings.lineStyle(1.6, 0x73536b, .9); this.rings.strokeCircle(item.position.x, item.position.y, size * .36);

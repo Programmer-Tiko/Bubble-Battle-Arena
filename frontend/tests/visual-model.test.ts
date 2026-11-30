@@ -1,11 +1,25 @@
 import { describe, expect, it } from "vitest";
 import { Game } from "@bubble/engine";
 import type { GameState } from "@bubble/shared";
-import { balloonFlightX, bombAppearance, characterStats, displayItems, fallingSupplies, supplyBalloon, supplyMarkers, tileCenter, visibleBombs, visibleItems } from "../src/visual-model";
+import { balloonFlightX, bombAppearance, characterStats, displayItems, fallingSupplies, groundItemScale, PICKUP_SCALE, supplyBalloon, supplyMarkers, tileCenter, visibleBombs, visibleItems } from "../src/visual-model";
 
 describe("authoritative visual projection", () => {
   it("moves the balloon linearly across the arena", () => {
     expect(balloonFlightX(10, 310, .5)).toBe(160);
+  });
+  it.each(["boots", "capacity", "range", "banana", "slowdown"] as const)("keeps %s pickups the same size when supply lands on an occupied tile", type => {
+    const game = new Game(["a"]), state = (game as unknown as { state: GameState }).state;
+    const player = state.players[0], size = state.map.tileSize;
+    const x = Math.floor(player.x / size), y = Math.floor(player.y / size);
+    state.items = [{ id: 100, type, kind: "pickup", active: true, x, y, supplyDroppedAt: 180 }];
+    const crowded = displayItems(game.getSnapshot(), 0)[0];
+    expect(crowded.crowded).toBe(true);
+    expect(groundItemScale(crowded.item.kind, crowded.crowded)).toBe(PICKUP_SCALE);
+    player.x += size * 2;
+    const normal = displayItems(game.getSnapshot(), 0)[0];
+    expect(normal.crowded).toBe(false);
+    expect(groundItemScale(normal.item.kind, normal.crowded)).toBe(PICKUP_SCALE);
+    expect(groundItemScale("trap", true)).toBe(.5);
   });
   it("keeps a bomb visible above a player and cycles a co-located trap into view", () => {
     const game = new Game(["a"]), state = (game as unknown as { state: GameState }).state;
