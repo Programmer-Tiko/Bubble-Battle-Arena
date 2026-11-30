@@ -39,6 +39,20 @@ describe("map generation", () => {
       }
     }
   });
+  it.each([4, 6, 8])("keeps %i spawn areas safe and connected on the default arena", playerCount => {
+    for (let seed = 0; seed < 20; seed++) {
+      const { map, spawns } = generateMap({ seed, playerCount });
+      expect([map.width, map.height]).toEqual([28, 18]);
+      expect(areSpawnsConnected(map, spawns)).toBe(true);
+      for (const { x, y } of spawns) {
+        expect(map.tiles[y][x].type).toBe("floor");
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const tile = map.tiles[y + dy]?.[x + dx];
+          if (tile && x + dx > 0 && x + dx < 27 && y + dy > 0 && y + dy < 17) expect(tile.type).toBe("floor");
+        }
+      }
+    }
+  });
   it("uses a deterministic connected fallback after retries are exhausted", () => {
     const config = { seed: 42, playerCount: 8, maxAttempts: 0 };
     const result = generateMap(config);

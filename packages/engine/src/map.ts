@@ -8,7 +8,7 @@ export interface MapConfig {
 }
 /** Temporary gameplay defaults; dimensions, densities and spacing are not final rules. */
 export const DEFAULT_MAP_CONFIG: MapConfig = {
-  width: 30, height: 26, tileSize: 32, playerCount: 4,
+  width: 28, height: 18, tileSize: 32, playerCount: 4,
   indestructibleDensity: 0.06, destructibleDensity: 0.22, maxAttempts: 100, seed: 1,
 };
 export interface GeneratedMap { map: ArenaMap; spawns: GridPosition[]; usedFallback: boolean }
@@ -56,11 +56,14 @@ export function generateMap(overrides: Partial<MapConfig> = {}): GeneratedMap {
   validateConfig(c);
   const random = seededRandom(c.seed);
   const midX = Math.floor(c.width / 2), midY = Math.floor(c.height / 2);
+  // On shorter arenas, move the two side spawns inward to preserve separation
+  // from the corner spawns while retaining rotational symmetry.
+  const sideX = Math.min(midX - 1, 1 + Math.max(0, 10 - Math.min(midY - 1, c.height - 2 - midY)));
   const candidates: GridPosition[] = [
     { x: 1, y: 1 }, { x: c.width - 2, y: c.height - 2 },
     { x: c.width - 2, y: 1 }, { x: 1, y: c.height - 2 },
     { x: midX, y: 1 }, { x: midX, y: c.height - 2 },
-    { x: 1, y: midY }, { x: c.width - 2, y: midY },
+    { x: sideX, y: midY }, { x: c.width - 1 - sideX, y: c.height - 1 - midY },
   ];
   // Shuffle candidates to avoid giving the same roster the same corners every match.
   for (let i = candidates.length - 1; i > 0; i--) {

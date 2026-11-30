@@ -1,16 +1,23 @@
-import { describe, expect, it } from "vitest";
-import { generateMap } from "@bubble/engine";
-import { cameraCenter, minimapPoint } from "../src/viewport";
+﻿import { describe, expect, it } from "vitest";
+import { fitArena } from "../src/viewport";
 
-describe("large arena viewport", () => {
-  const map = generateMap({ width: 30, height: 26 }).map;
-  it("clamps the camera at map edges and follows interior positions", () => {
-    expect(cameraCenter(map, 0, 0)).toEqual({ x: 240, y: 208 });
-    expect(cameraCenter(map, 10000, 10000)).toEqual({ x: 720, y: 624 });
-    expect(cameraCenter(map, 500, 400)).toEqual({ x: 500, y: 400 });
+describe("full arena viewport", () => {
+  it.each([[1920, 1080], [1366, 768], [1280, 720]])("fits the full map at %ix%i with room for the HUD", (width, height) => {
+    const availableHeight = height - 180;
+    const fit = fitArena(width - 32, availableHeight, 896, 576);
+    expect(fit.width).toBeLessThanOrEqual(width - 32);
+    expect(fit.height).toBeLessThanOrEqual(availableHeight);
+    expect(fit.width / fit.height).toBeCloseTo(28 / 18);
+    expect(fit.width / 896).toBeCloseTo(fit.height / 576);
+    // The same transform applies to tile centers, players, and items.
+    expect((27.5 * 32) * fit.scale).toBeLessThan(fit.width);
+    expect((17.5 * 32) * fit.scale).toBeLessThan(fit.height);
   });
-  it("maps world coordinates into a bounded minimap", () => {
-    expect(minimapPoint(map, 480, 416, 150, 130)).toEqual({ x: 75, y: 65 });
-    expect(minimapPoint(map, -10, 9000, 150, 130)).toEqual({ x: 0, y: 130 });
+  it("recomputes uniform scale on resize, including width constrained layouts", () => {
+    const wide = fitArena(1200, 600, 896, 576), narrow = fitArena(500, 600, 896, 576);
+    expect(wide.height).toBe(600);
+    expect(narrow.width).toBe(500);
+    expect(narrow.scale).toBeLessThan(wide.scale);
+    expect(narrow.width / narrow.height).toBeCloseTo(28 / 18);
   });
 });
