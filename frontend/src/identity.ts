@@ -26,3 +26,18 @@ export function selfMarker(snapshot: GameSnapshot, playerId: string) {
     halfWidth, height,
   };
 }
+
+/** The renderer's team palette, shared by ground rings and teammate markers. */
+export const teamColors: Record<string, number> = { red: 0xe983a1, blue: 0x6394d1, green: 0x60b7a2, yellow: 0xdec36c };
+
+/** Find active teammates using only the authoritative roster and team assignments. */
+export function teammateMarkers(snapshot: GameSnapshot, playerId: string) {
+  const local = localIdentity(snapshot, playerId)?.player;
+  if (!local) return [];
+  return snapshot.players.flatMap(player => {
+    if (player.id === local.id || player.teamId !== local.teamId || player.status === "eliminated") return [];
+    const color = teamColors[player.teamId];
+    const position = selfMarker(snapshot, player.id);
+    return color === undefined || !position ? [] : [{ ...position, playerId: player.id, color }];
+  });
+}
