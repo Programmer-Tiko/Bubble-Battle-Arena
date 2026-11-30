@@ -14,7 +14,8 @@ export interface PlayerState { boots: number; capacityUpgrades: number; rangeUpg
 export interface MovementInput { up: boolean; down: boolean; left: boolean; right: boolean }
 export interface BombState { id: number; ownerId: string; x: number; y: number; remainingSeconds: number; range: number }
 export interface ExplosionState { id: number; x: number; y: number; remainingSeconds: number }
-export interface BalloonState { startedAt: number; durationSeconds: number }
+export interface SupplyDrop { id: number; type: ItemType; x: number; y: number; releaseAt: number; landAt: number; landed: boolean }
+export interface BalloonState { startedAt: number; durationSeconds: number; drops: SupplyDrop[] }
 export type MatchResult = { kind: "winner"; teamId: string } | { kind: "draw" };
 export interface SupplyPreview { announcedAt: number; scheduledAt: number; tiles: { x: number; y: number }[] }
 export interface GameState { tick: number; elapsedSeconds: number; result: MatchResult | null; map: ArenaMap; players: PlayerState[]; bombs: BombState[]; explosions: ExplosionState[]; items: GroundItem[]; balloon: BalloonState | null; supplyPreview?: SupplyPreview | null }

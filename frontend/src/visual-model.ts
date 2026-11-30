@@ -3,8 +3,8 @@ import { DEFAULT_BOMB_CONFIG } from "@bubble/engine";
 
 /** Gameplay object coordinates are authoritative tile indices, not player positions. */
 export const tileCenter = (x: number, y: number, tileSize: number) => ({ x: (x + 0.5) * tileSize, y: (y + 0.5) * tileSize });
-/** Cosmetic flight speed is two thirds of the former interpolation speed. */
-export const balloonFlightX = (start: number, destination: number, progress: number) => start + (destination - start) * progress * (2 / 3);
+/** Linear movement across the entire arena, including both off-screen edges. */
+export const balloonFlightX = (start: number, destination: number, progress: number) => start + (destination - start) * progress;
 /** The normal renderer receives no fuse value and therefore cannot display a countdown. */
 export function visibleBombs(snapshot: GameSnapshot) {
   return snapshot.bombs.map(({ id, x, y }) => ({ id, ...tileCenter(x, y, snapshot.map.tileSize) }));
@@ -39,11 +39,21 @@ export function supplyBalloon(snapshot: GameSnapshot) {
   if (!snapshot.balloon) return null;
   const { tileSize: size, width } = snapshot.map;
   const progress = Math.max(0, Math.min(1, (snapshot.elapsedSeconds - snapshot.balloon.startedAt) / snapshot.balloon.durationSeconds));
-  return { x: balloonFlightX(size * .7, width * size + size, progress), y: size * 1.15 };
+  return { x: balloonFlightX(-size, width * size + size, progress), y: size * 1.15 };
 }
-/** Only server-selected upcoming landing tiles are displayed. */
+/** Only drops approaching their individual landing times cast a shadow. */
 export function supplyMarkers(snapshot: GameSnapshot) {
-  return (snapshot.supplyPreview?.tiles ?? []).map((tile, id) => ({ id, ...tileCenter(tile.x, tile.y, snapshot.map.tileSize) }));
+  return (snapshot.balloon?.drops ?? []).filter(drop => !drop.landed && snapshot.elapsedSeconds >= drop.landAt - .4 && snapshot.elapsedSeconds < drop.landAt)
+    .map(drop => ({ id: drop.id, ...tileCenter(drop.x, drop.y, snapshot.map.tileSize) }));
+}
+/** Render from authoritative simulation time, including when joining a flight in progress. */
+export function fallingSupplies(snapshot: GameSnapshot) {
+  const size = snapshot.map.tileSize;
+  return (snapshot.balloon?.drops ?? []).filter(drop => !drop.landed && snapshot.elapsedSeconds >= drop.releaseAt && snapshot.elapsedSeconds < drop.landAt).map(drop => {
+    const progress = Math.max(0, Math.min(1, (snapshot.elapsedSeconds - drop.releaseAt) / (drop.landAt - drop.releaseAt)));
+    const target = tileCenter(drop.x, drop.y, size);
+    return { id: drop.id, type: drop.type, x: target.x, y: size * 1.15 + (target.y - size * 1.15) * progress };
+  });
 }
 export function characterStats(player: PlayerState) {
   return { speedPercent: player.slowSeconds > 0 ? 50 : 100 + player.boots * 10, boots: player.boots, capacity: DEFAULT_BOMB_CONFIG.initialCapacity + player.capacityUpgrades, range: 1 + player.rangeUpgrades, inventory: player.inventory };

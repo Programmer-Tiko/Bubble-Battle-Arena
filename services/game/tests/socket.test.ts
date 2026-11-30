@@ -113,7 +113,13 @@ describe("Socket.IO authoritative sessions", () => {
     const updated = (session.game as unknown as { state: GameState }).state; updated.tick = 5399; updated.elapsedSeconds = 5399 / 30; steps(session, 1); await vi.waitFor(() => expect(snapshots1.at(-1)?.balloon?.startedAt).toBe(180));
     await vi.waitFor(() => expect(snapshots2.at(-1)?.balloon?.startedAt).toBe(180));
     expect(snapshots1.at(-1)!.balloon?.startedAt).toBe(180);
-    expect(snapshots1.at(-1)!.items.some(i => i.supplyDroppedAt === 180)).toBe(true);
+    expect(snapshots1.at(-1)).toEqual(snapshots2.at(-1));
+    expect(snapshots1.at(-1)!.items.some(i => i.supplyDroppedAt === 180)).toBe(false);
+    const firstDrop = updated.balloon!.drops[0];
+    updated.tick = Math.ceil(firstDrop.landAt * 30) - 1; updated.elapsedSeconds = updated.tick / 30;
+    steps(session, 1);
+    await vi.waitFor(() => expect(snapshots1.at(-1)?.items.some(i => i.id === firstDrop.id)).toBe(true));
+    await vi.waitFor(() => expect(snapshots2.at(-1)?.items.some(i => i.id === firstDrop.id)).toBe(true));
     expect(snapshots1.at(-1)).toEqual(snapshots2.at(-1));
   });
   it("synchronizes a bomb trapping and timing out its owner", async () => {

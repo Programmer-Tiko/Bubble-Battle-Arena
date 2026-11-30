@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { Game } from "@bubble/engine";
 import type { GameState } from "@bubble/shared";
-import { balloonFlightX, bombAppearance, characterStats, displayItems, supplyBalloon, supplyMarkers, tileCenter, visibleBombs, visibleItems } from "../src/visual-model";
+import { balloonFlightX, bombAppearance, characterStats, displayItems, fallingSupplies, supplyBalloon, supplyMarkers, tileCenter, visibleBombs, visibleItems } from "../src/visual-model";
 
 describe("authoritative visual projection", () => {
-  it("moves the balloon at two thirds of the previous visual speed", () => {
-    expect(balloonFlightX(10, 310, .5)).toBe(110);
+  it("moves the balloon linearly across the arena", () => {
+    expect(balloonFlightX(10, 310, .5)).toBe(160);
   });
   it("keeps a bomb visible above a player and cycles a co-located trap into view", () => {
     const game = new Game(["a"]), state = (game as unknown as { state: GameState }).state;
@@ -53,30 +53,27 @@ describe("authoritative visual projection", () => {
     expect(visibleBombs(multiplayerSnapshot)).toEqual(visibleBombs(snapshot));
     expect(visibleItems(multiplayerSnapshot)).toEqual(visibleItems(snapshot));
   });
-  it("shows server-selected supply locations before landing", () => {
+  it("renders individual server-timed drops and reconnects without replay", () => {
     const game = new Game(["a"], { indestructibleDensity: 0, destructibleDensity: 0 }, { speed: 0, timestepSeconds: 1 });
     const state = (game as unknown as { state: GameState }).state;
-    state.tick = 178; state.elapsedSeconds = 178;
-    expect(supplyMarkers(game.getSnapshot())).toEqual([]);
-    game.step(); const preview = game.getSnapshot();
+    state.tick = 178; state.elapsedSeconds = 178; game.step();
+    const preview = game.getSnapshot();
     expect(preview.supplyPreview?.scheduledAt).toBe(180);
-    expect(preview.items.filter(i => i.supplyDroppedAt === 180)).toHaveLength(0);
-    expect(supplyMarkers(preview)).toEqual(preview.supplyPreview!.tiles.map((tile, id) => ({ id, ...tileCenter(tile.x, tile.y, preview.map.tileSize) })));
-    expect(supplyMarkers(preview).length).toBeGreaterThanOrEqual(4);
-    expect(supplyBalloon(preview)).toBeNull();
-    game.step(); const landed = game.getSnapshot();
-    expect(supplyMarkers(landed)).toEqual([]);
-    expect(landed.items.filter(i => i.supplyDroppedAt === 180).length).toBeGreaterThanOrEqual(4);
-    expect(landed.items.filter(i => i.supplyDroppedAt === 180).map(({ x, y }) => ({ x, y }))).toEqual(preview.supplyPreview!.tiles);
-    expect(landed.balloon).toEqual({ startedAt: 180, durationSeconds: 20 });
-    expect(supplyBalloon(landed)).toEqual({ x: landed.map.tileSize * .7, y: landed.map.tileSize * 1.15 });
-    const reconnect = structuredClone(landed);
-    reconnect.elapsedSeconds = 190;
-    const expectedX = balloonFlightX(landed.map.tileSize * .7, landed.map.width * landed.map.tileSize + landed.map.tileSize, .5);
-    expect(supplyBalloon(reconnect)).toEqual({ x: expectedX, y: landed.map.tileSize * 1.15 });
-    expect(supplyBalloon(structuredClone(reconnect))).toEqual(supplyBalloon(reconnect));
-    reconnect.balloon = null;
-    expect(supplyBalloon(reconnect)).toBeNull();
+    expect(supplyMarkers(preview)).toEqual([]); expect(supplyBalloon(preview)).toBeNull();
+    game.step(); const flight = game.getSnapshot();
+    expect(flight.items.filter(i => i.supplyDroppedAt === 180)).toHaveLength(0);
+    expect(flight.balloon?.drops.length).toBeGreaterThanOrEqual(4);
+    expect(supplyBalloon(flight)).toEqual({ x: -flight.map.tileSize, y: flight.map.tileSize * 1.15 });
+    const drop = flight.balloon!.drops[0];
+    const falling = structuredClone(flight); falling.elapsedSeconds = drop.landAt - .2;
+    expect(fallingSupplies(falling).some(d => d.id === drop.id)).toBe(true);
+    expect(supplyMarkers(falling)).toContainEqual({ id: drop.id, ...tileCenter(drop.x, drop.y, flight.map.tileSize) });
+    expect(fallingSupplies(structuredClone(falling))).toEqual(fallingSupplies(falling));
+    const reconnect = structuredClone(falling); reconnect.elapsedSeconds = drop.landAt + .1;
+    reconnect.balloon!.drops[0].landed = true;
+    expect(fallingSupplies(reconnect).some(d => d.id === drop.id)).toBe(false);
+    expect(supplyMarkers(reconnect).some(d => d.id === drop.id)).toBe(false);
+    reconnect.balloon = null; expect(supplyBalloon(reconnect)).toBeNull();
   });
   it("projects collected passive upgrades into stats and only consumables into slots", () => {
     const game = new Game(["a"], { indestructibleDensity: 0, destructibleDensity: 0 });

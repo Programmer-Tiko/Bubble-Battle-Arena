@@ -152,7 +152,7 @@ export class Game {
     this.state.supplyPreview = { announcedAt: this.state.elapsedSeconds, scheduledAt, tiles: this.pendingSupply.map(tile => ({ ...tile })) };
   }
   private spawnSupply(startedAt: number): void {
-    this.state.balloon = { startedAt, durationSeconds: 20 };
+    const durationSeconds = 20;
     const tiles = this.pendingSupply ?? this.selectSupplyTiles();
     const types: ItemType[] = ["boots", "capacity", "range", "banana", "slowdown"];
     const chosen = tiles.map(() => types[Math.floor(this.supplyRandom() * types.length)]);
@@ -160,10 +160,18 @@ export class Game {
       const first = types.indexOf(chosen[0]);
       chosen[chosen.length - 1] = types[(first + 1 + Math.floor(this.supplyRandom() * (types.length - 1))) % types.length];
     }
-    tiles.forEach((tile, index) => {
-      this.addItem(chosen[index], tile.x, tile.y, "pickup");
-      this.state.items[this.state.items.length - 1].supplyDroppedAt = startedAt;
+    const sorted = tiles.map((tile, index) => ({ ...tile, type: chosen[index], order: index }))
+      .sort((a, b) => a.x - b.x || a.order - b.order);
+    const drops = sorted.map((tile, index) => {
+      const sameColumn = sorted.filter(other => other.x === tile.x);
+      const position = sameColumn.indexOf(tile);
+      // Match the linear flight from one tile outside each edge to the tile centre.
+      // Closely spaced same-column releases stay visually near their real targets.
+      const offset = (position - (sameColumn.length - 1) / 2) * .12;
+      const releaseAt = startedAt + durationSeconds * (tile.x + 1.5) / (this.state.map.width + 2) + offset;
+      return { id: this.nextItemId++, type: tile.type, x: tile.x, y: tile.y, releaseAt, landAt: releaseAt + .9, landed: false };
     });
+    this.state.balloon = { startedAt, durationSeconds, drops };
     this.pendingSupply = null;
     this.state.supplyPreview = null;
   }
@@ -373,7 +381,6 @@ export class Game {
         this.state.result = winners.length === 1 ? { kind: "winner", teamId: winners[0][0] } : { kind: "draw" };
       }
     }
-    if (this.state.balloon && this.state.elapsedSeconds >= this.state.balloon.startedAt + this.state.balloon.durationSeconds) this.state.balloon = null;
     const schedule = [180, 360, 540];
     if (this.state.result) { this.pendingSupply = null; this.state.supplyPreview = null; this.state.balloon = null; }
     while (!this.state.result && this.nextSupplyIndex < schedule.length) {
@@ -381,6 +388,14 @@ export class Game {
       if (!this.state.supplyPreview && this.state.elapsedSeconds + 1e-9 >= scheduledAt - 1) this.announceSupply(scheduledAt);
       if (this.state.elapsedSeconds + 1e-9 < scheduledAt) break;
       this.spawnSupply(scheduledAt); this.nextSupplyIndex++;
+    }
+    const balloon = this.state.balloon;
+    if (balloon && !this.state.result) {
+      for (const drop of balloon.drops) if (!drop.landed && this.state.elapsedSeconds + 1e-9 >= drop.landAt) {
+        drop.landed = true;
+        this.state.items.push({ id: drop.id, type: drop.type, x: drop.x, y: drop.y, kind: "pickup", active: true, supplyDroppedAt: balloon.startedAt });
+      }
+      if (this.state.elapsedSeconds + 1e-9 >= balloon.startedAt + balloon.durationSeconds) this.state.balloon = null;
     }
   }
   /** Return a detached authoritative copy; hidden loot is kept outside game state. */

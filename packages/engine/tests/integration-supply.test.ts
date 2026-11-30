@@ -13,6 +13,35 @@ function steps(game: Game, count: number) { for (let i = 0; i < count; i++) game
 const supply = (state: GameState) => state.items.filter(item => item.supplyDroppedAt !== undefined);
 
 describe("balloon supply", () => {
+  it("delivers a stable ordered schedule once, with no pickup before landing", () => {
+    const game = new Game(["a"], { seed: 5, indestructibleDensity: 0, destructibleDensity: 0 }, { speed: 0 });
+    const state = (game as unknown as { state: GameState }).state;
+    state.tick = 5399; state.elapsedSeconds = state.tick / 30; game.step();
+    const flight = game.getSnapshot().balloon!, drops = flight.drops;
+    expect(drops.length).toBeGreaterThanOrEqual(4);
+    expect(new Set(drops.map(d => d.id)).size).toBe(drops.length);
+    expect(drops.map(d => d.x)).toEqual(drops.map(d => d.x).toSorted((a, b) => a - b));
+    expect(drops.every((d, i) => i === 0 || d.releaseAt > drops[i - 1].releaseAt)).toBe(true);
+    const first = drops[0], player = state.players[0];
+    player.x = (first.x + .5) * 32; player.y = (first.y + .5) * 32;
+    while (state.elapsedSeconds + 1 / 30 < first.landAt) game.step();
+    expect(state.items.some(item => item.id === first.id)).toBe(false);
+    game.step(); expect(state.items.filter(item => item.id === first.id)).toHaveLength(1);
+    game.step(); expect(state.items.some(item => item.id === first.id)).toBe(false);
+    const safe = state.map.tiles.flat().find(t => t.type === "floor" && !drops.some(d => d.x === t.x && d.y === t.y))!;
+    player.x = (safe.x + .5) * 32; player.y = (safe.y + .5) * 32;
+    while (state.balloon) game.step();
+    expect(state.items.some(item => item.id === first.id)).toBe(false);
+    for (const drop of drops.slice(1)) expect(state.items.filter(item => item.id === drop.id)).toHaveLength(1);
+  });
+  it("cancels undelivered drops if the match ends during a flight", () => {
+    const { game, state } = fixture(4, true); steps(game, 182);
+    expect(state.balloon).not.toBeNull();
+    for (const player of state.players.slice(1)) { player.status = "trapped"; player.trappedSeconds = .5; }
+    game.step(); const end = game.getSnapshot();
+    expect(end.result).not.toBeNull(); expect(end.balloon).toBeNull();
+    steps(game, 30); expect(game.getSnapshot()).toEqual(end);
+  });
   it("uses fresh entropy for default matches while explicit seeds stay reproducible", () => {
     let value = 0;
     const random = vi.spyOn(globalThis.crypto, "getRandomValues").mockImplementation(array => {
@@ -46,12 +75,14 @@ describe("balloon supply", () => {
     state.bombs.push({ id: 999, ownerId: "a", ...tile, range: 1, remainingSeconds: 1000 });
     state.items.push({ id: 1000, type: "banana", ...tile, kind: "trap", active: true });
     state.items.push({ id: 1001, type: "boots", ...tile, kind: "pickup", active: true });
-    state.explosions.push({ id: 77, ...tile, remainingSeconds: 10 });
-    game.step(); const landed = game.getSnapshot();
-    expect(landed.supplyPreview).toBeNull();
-    expect(supply(landed).map(({ x, y }) => ({ x, y }))).toEqual(preview.tiles);
-    expect(landed.bombs.some(b => b.id === 999)).toBe(true);
-    expect(landed.explosions.some(e => e.id === 77)).toBe(true);
+    state.explosions.push({ id: 77, ...tile, remainingSeconds: 1000 });
+    game.step(); const flight = game.getSnapshot();
+    expect(flight.supplyPreview).toBeNull();
+    expect(flight.balloon!.drops.map(({ x, y }) => `${x},${y}`).sort()).toEqual(preview.tiles.map(({ x, y }) => `${x},${y}`).sort());
+    expect(flight.bombs.some(b => b.id === 999)).toBe(true);
+    expect(flight.explosions.some(e => e.id === 77)).toBe(true);
+    while (state.balloon && !state.balloon.drops.find(d => d.x === tile.x && d.y === tile.y)!.landed) game.step();
+    const landed = game.getSnapshot();
     expect(landed.items.filter(i => i.x === tile.x && i.y === tile.y)).toHaveLength(3);
     const player = state.players[0]; player.x = (tile.x + .5) * 32; player.y = (tile.y + .5) * 32;
     game.step(); expect(game.getSnapshot().players[0].status).toBe("trapped");
@@ -62,8 +93,12 @@ describe("balloon supply", () => {
     const tile = game.getSnapshot().supplyPreview!.tiles[0], player = state.players[0];
     player.x = (tile.x + .5) * 32; player.y = (tile.y + .5) * 32;
     state.items.push({ id: 1001, type: "boots", ...tile, kind: "pickup", active: true });
+    game.step();
+    expect(supply(game.getSnapshot()).some(i => i.x === tile.x && i.y === tile.y)).toBe(false);
+    const target = state.balloon!.drops.find(d => d.x === tile.x && d.y === tile.y)!;
+    while (state.elapsedSeconds + 1 < target.landAt) game.step();
     state.items.push({ id: 1002, type: "slowdown", ...tile, kind: "trap", active: true });
-    game.step(); expect(supply(game.getSnapshot()).some(i => i.x === tile.x && i.y === tile.y)).toBe(true);
+    while (!supply(game.getSnapshot()).some(i => i.x === tile.x && i.y === tile.y)) game.step();
     state.items.push({ id: 1003, type: "boots", ...tile, kind: "pickup", active: true });
     const before = game.getSnapshot(); game.step(); const after = game.getSnapshot();
     expect(after.players[0].boots).toBeGreaterThan(before.players[0].boots);
@@ -121,7 +156,7 @@ describe("balloon supply", () => {
     const counts = new Set<number>(), types = new Set<ItemType>();
     for (let seed = 0; seed < 40; seed++) {
       const { game, state } = fixture(seed); steps(game, 180);
-      const drops = supply(state); counts.add(drops.length);
+      const drops = state.balloon!.drops; counts.add(drops.length);
       expect(drops.length).toBeGreaterThanOrEqual(4); expect(drops.length).toBeLessThanOrEqual(6);
       expect(new Set(drops.map(i => i.type)).size).toBeGreaterThanOrEqual(2);
       expect(new Set(drops.map(i => `${i.x},${i.y}`)).size).toBe(drops.length);
@@ -136,6 +171,10 @@ describe("balloon supply", () => {
       const { game, state } = fixture(seed);
       expect(state.items).toHaveLength(0);
       steps(game, 180);
+      const targets = state.balloon!.drops;
+      const safe = state.map.tiles.flat().find(t => t.type === "floor" && !targets.some(d => d.x === t.x && d.y === t.y))!;
+      state.players[0].x = (safe.x + .5) * 32; state.players[0].y = (safe.y + .5) * 32;
+      steps(game, 20);
       const drops = supply(state);
       if (drops.some(i => i.type === "boots")) expect(state.items.filter(i => i.type === "boots").length).toBeGreaterThan(0);
       for (const item of [...drops]) {

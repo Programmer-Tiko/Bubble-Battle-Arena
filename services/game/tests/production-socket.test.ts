@@ -3,7 +3,8 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import jwt from "jsonwebtoken";
 import { io, type Socket } from "socket.io-client";
-import type { RoomState } from "@bubble/shared";
+import type { GameState, RoomState } from "@bubble/shared";
+import type { Game } from "@bubble/engine";
 import { afterEach, describe, expect, it } from "vitest";
 import { JWT_AUDIENCE, JWT_ISSUER } from "../src/jwt.js";
 import { attachGameSockets } from "../src/production-socket.js";
@@ -115,6 +116,7 @@ describe("lobby and match over WebSockets", () => {
     expect(joined.ok).toBe(true);
     expect(joined.value.playerId).toBeTruthy();
     expect(joined.value.snapshot.players).toHaveLength(4);
+    expect([joined.value.snapshot.map.width, joined.value.snapshot.map.height]).toEqual([28, 18]);
     const snapshot = await next<{ tick: number }>(game, "snapshot");
     expect(snapshot.tick).toBeGreaterThan(0);
     expect(await call(game, "move", { seq: 0, input: { up: true, down: false, left: false, right: false } })).toMatchObject({ ok: true });
@@ -130,6 +132,33 @@ describe("lobby and match over WebSockets", () => {
     const watching = await call(spectate, "join", { sessionId: state.matchId, role: "spectator" });
     expect(watching).toMatchObject({ ok: true, value: { playerId: null } });
     expect(await call(spectate, "bomb", { seq: 0 })).toMatchObject({ ok: false }); // spectators can't act
+  });
+
+  it("gives a late spectator and reconnecting player the same in-progress supply state", async () => {
+    const { user, server } = start();
+    const host = await user("supply-host", "host");
+    const created = await call(host, "room:create", soloRoom);
+    const started = new Promise<RoomState>(resolve => host.on("room:state", s => { if (s.status === "in_game") resolve(s); }));
+    await call(host, "room:start"); const room = await started;
+    await waitFor(() => server.matches.has(room.matchId!));
+    const match = server.matches.get(room.matchId!)!; match.stop();
+    const game = (match as unknown as { game: Game }).game;
+    const state = (game as unknown as { state: GameState }).state;
+    state.tick = 5399; state.elapsedSeconds = state.tick / 30; match.tick();
+    const drops = state.balloon!.drops;
+    const midway = (drops[1].landAt + drops[2].landAt) / 2;
+    state.tick = Math.floor(midway * 30) - 1; state.elapsedSeconds = state.tick / 30; match.tick();
+    const original = match.snapshot();
+    expect(original.balloon?.drops.some(drop => drop.landed)).toBe(true);
+    expect(original.balloon?.drops.some(drop => !drop.landed)).toBe(true);
+    const observer = await user("supply-viewer", "viewer");
+    expect(await call(observer, "room:join", { roomId: created.value.id, role: "spectator" })).toMatchObject({ ok: true });
+    const viewing = await call(observer, "join", { sessionId: room.matchId, role: "spectator" });
+    expect(viewing.value.snapshot).toEqual(original);
+    const reconnect = await user("supply-host", "host");
+    const rejoined = await call(reconnect, "join", { sessionId: room.matchId, role: "player" });
+    expect(rejoined.value.snapshot).toEqual(original);
+    expect(rejoined.value.snapshot.balloon.drops).toEqual(viewing.value.snapshot.balloon.drops);
   });
 
   it("rejects unknown events by disconnecting", async () => {

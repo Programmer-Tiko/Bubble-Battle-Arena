@@ -38,7 +38,7 @@ describe("balloon supply", () => {
       const blocked = state.map.tiles.flat().find(t => t.type === "floor" && !state.items.some(i => i.x === t.x && i.y === t.y) && !state.players.some(p => Math.floor(p.x / 32) === t.x && Math.floor(p.y / 32) === t.y))!;
       state.bombs.push({ id: 999, ownerId: "a", x: blocked.x, y: blocked.y, range: 1, remainingSeconds: 1000 });
       const existing = new Set(state.items.map(i => `${i.x},${i.y}`));
-      steps(game, 180); const drops = supply(game.getSnapshot()); counts.add(drops.length);
+      steps(game, 180); const drops = game.getSnapshot().balloon!.drops; counts.add(drops.length);
       expect(drops.length).toBeGreaterThanOrEqual(4); expect(drops.length).toBeLessThanOrEqual(6);
       expect(new Set(drops.map(i => i.type)).size).toBeGreaterThanOrEqual(2);
       expect(new Set(drops.map(i => `${i.x},${i.y}`)).size).toBe(drops.length);
@@ -57,6 +57,10 @@ describe("balloon supply", () => {
       const { game, state } = fixture(seed);
       expect(state.items).toHaveLength(0);
       steps(game, 180);
+      const targets = state.balloon!.drops;
+      const safe = state.map.tiles.flat().find(t => t.type === "floor" && !targets.some(d => d.x === t.x && d.y === t.y))!;
+      state.players[0].x = (safe.x + .5) * 32; state.players[0].y = (safe.y + .5) * 32;
+      steps(game, 20);
       const drops = supply(state);
       if (drops.some(i => i.type === "boots")) expect(state.items.filter(i => i.type === "boots").length).toBeGreaterThan(0);
       for (const item of [...drops]) {
@@ -84,8 +88,8 @@ describe("balloon supply", () => {
     expect(preview.tiles.length).toBeGreaterThanOrEqual(4);
     expect(new Set(preview.tiles.map(t => `${t.x},${t.y}`)).size).toBe(preview.tiles.length);
     game.step();
-    const drops = supply(state);
-    expect(drops.map(({ x, y }) => ({ x, y }))).toEqual(preview.tiles);
+    const drops = state.balloon!.drops;
+    expect(drops.map(({ x, y }) => `${x},${y}`).sort()).toEqual(preview.tiles.map(({ x, y }) => `${x},${y}`).sort());
     expect(drops.every(item => state.map.tiles[item.y][item.x].type === "floor")).toBe(true);
   });
   it("reproduces event contents and positions from the seed", () => {

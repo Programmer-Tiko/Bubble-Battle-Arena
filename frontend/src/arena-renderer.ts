@@ -1,7 +1,7 @@
 ﻿import Phaser from "phaser";
 import type { GameSnapshot, PlayerState } from "@bubble/shared";
 import { createArt } from "./art";
-import { bombAppearance, displayItems, supplyBalloon, supplyMarkers, visibleBombs } from "./visual-model";
+import { bombAppearance, displayItems, fallingSupplies, supplyBalloon, supplyMarkers, visibleBombs } from "./visual-model";
 import { basketballFrame, basketballProp, basketballSpriteSize, characterMotion, CharacterTransitions, facingFromInput, type Facing } from "./character-animation";
 
 const namedColors: Record<string, number> = { red: 0xe983a1, blue: 0x6394d1, green: 0x60b7a2, yellow: 0xdec36c };
@@ -85,6 +85,9 @@ export class ArenaRenderer {
     const markers = supplyMarkers(snapshot);
     for (const marker of markers) {
       this.image("markers", "landing", marker.x, marker.y, size, 2).setAlpha(.95);
+    }
+    for (const drop of fallingSupplies(snapshot)) {
+      this.image("items", `item-${drop.type}`, drop.x, drop.y, size * .84, 17);
     }
     for (const { item, count, crowded } of displayItems(snapshot, now)) {
       const sprite = this.image("items", `item-${item.type}`, item.position.x, item.position.y, size * (crowded ? .5 : .84), crowded ? 12 : 5);
