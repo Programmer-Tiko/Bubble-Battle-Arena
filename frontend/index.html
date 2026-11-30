@@ -7,11 +7,8 @@
   </head>
   <body>
     <main>
-      <h1>Bubble Battle Arena</h1>
-      <p>Local prototype - Move with WASD or arrow keys - Space places a bomb - 1?5 place inventory traps</p>
-      <p>Items: green boots, purple bomb capacity, orange blast range, yellow banana, pink slowdown. Outlined items are traps or hazards.</p>
-      <section aria-label="Local multiplayer development controls">
-        <div id="dev-controls">
+      <details id="dev-controls" hidden>
+        <summary>Development controls</summary>
         <label>Mode <select id="mode"><option value="ffa">FFA</option><option value="team">Team Battle</option></select></label>
         <label>Players <select id="players"><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select></label>
         <label>Bots <select id="bots"><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select></label>
@@ -23,12 +20,19 @@
         <label>Join as <select id="role"><option value="player">Player</option><option value="spectator">Spectator</option></select></label>
         <button id="join-session">Join</button><button id="local-mode">Local mode</button>
         <p id="debug-status" role="status"></p>
-        </div>
-        <p id="notice" role="status"></p>
-        <p id="status">Local mode</p>
+      </details>
+      <section id="match-hud" aria-label="Match information">
+        <span class="hud-panel timer-panel"><span class="hud-label">TIME</span><strong id="match-time"></strong></span>
+        <span id="match-mode" class="hud-panel"></span>
+        <span id="match-role" class="hud-panel" hidden></span>
+        <span id="match-result" class="hud-panel hud-result" role="status" hidden></span>
       </section>
-      <canvas id="minimap" width="180" height="156" aria-label="Arena minimap"></canvas>
+      <p id="notice" role="status"></p>
       <div id="game" aria-label="Game arena"></div>
+      <section id="bottom-hud" aria-label="Player items" hidden>
+        <div id="passive-items" class="passive-items" aria-label="Passive upgrades"></div>
+        <div id="match-inventory" class="item-bar" aria-label="Inventory slots"></div>
+      </section>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>

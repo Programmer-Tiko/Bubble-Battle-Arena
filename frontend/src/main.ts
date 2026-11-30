@@ -5,7 +5,9 @@ import { NetworkGameAdapter } from "./network";
 import { SessionDebug } from "./session-debug";
 import { localIdentity, selfMarker } from "./identity";
 import { ArenaRenderer } from "./arena-renderer";
-import { cameraCenter, minimapPoint } from "./viewport";
+import { fitArena } from "./viewport";
+import { gameplayHud } from "./gameplay-hud";
+import { GameplayHudView } from "./gameplay-hud-view";
 import basketballSheet from "./assets/basketball-star-dribble-v2.png?url";
 import basketballExpressions from "./assets/basketball-expressions.png?url";
 import "./style.css";
@@ -14,8 +16,11 @@ import "./style.css";
 
 let adapter: GameAdapter = new LocalGameAdapter();
 let network: NetworkGameAdapter | undefined;
-if (!import.meta.env.DEV) document.querySelector<HTMLElement>("#dev-controls")!.hidden = true;
-const status = document.querySelector<HTMLElement>("#status")!;
+document.querySelector<HTMLElement>("#dev-controls")!.hidden = !import.meta.env.DEV;
+const hudTime = document.querySelector<HTMLElement>("#match-time")!;
+const hudMode = document.querySelector<HTMLElement>("#match-mode")!;
+const hudRole = document.querySelector<HTMLElement>("#match-role")!;
+const hudResult = document.querySelector<HTMLElement>("#match-result")!;
 const notice = document.querySelector<HTMLElement>("#notice")!;
 const sessionField = document.querySelector<HTMLInputElement>("#session")!;
 const modeField = document.querySelector<HTMLSelectElement>("#mode")!;
@@ -41,7 +46,7 @@ document.querySelector<HTMLButtonElement>("#create-session")!.onclick = async ()
   try {
     const response = await fetch(`${server}/dev/sessions`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: modeField.value, players: Number(countField.value), bots: Number(botsField.value), difficulty: difficultyField.value }) });
     const body = await response.json(); if (!response.ok) throw new Error(body.error);
-    sessionField.value = body.sessionId; notice.textContent = network?.connected ? `Session created: ${body.sessionId}. Still viewing ${network.sessionId}; join to switch.` : "Session created. Share its ID, then join.";
+    sessionField.value = body.sessionId; notice.textContent = network?.connected ? "Session created. Join to switch." : "Session created. Share its ID, then join.";
   } catch (error) { notice.textContent = `Create failed: ${String(error)}`; }
 };
 document.querySelector<HTMLButtonElement>("#join-session")!.onclick = async () => {
@@ -50,10 +55,10 @@ document.querySelector<HTMLButtonElement>("#join-session")!.onclick = async () =
     notice.textContent = "Connecting...";
     const next = await NetworkGameAdapter.connect(server, requestedSession, roleField.value === "spectator" ? "spectator" : "player");
     if (generation !== joinGeneration) { next.close(); return; }
-    network?.close(); network = next; adapter = next; bindDebug(next.sessionId); (document.activeElement as HTMLElement | null)?.blur(); notice.textContent = `Joined session ${next.sessionId}.`;
+    network?.close(); network = next; adapter = next; bindDebug(next.sessionId); (document.activeElement as HTMLElement | null)?.blur(); notice.textContent = "";
   } catch (error) { if (generation === joinGeneration) notice.textContent = `Join failed: ${String(error)}`; }
 };
-document.querySelector<HTMLButtonElement>("#local-mode")!.onclick = () => { joinGeneration++; network?.close(); network = undefined; bindDebug(null); adapter = new LocalGameAdapter(); notice.textContent = "Local mode selected."; };
+document.querySelector<HTMLButtonElement>("#local-mode")!.onclick = () => { joinGeneration++; network?.close(); network = undefined; bindDebug(null); adapter = new LocalGameAdapter(); notice.textContent = ""; };
 
 // Production: the lobby sends players here as /?match=<id>&role=player|spectator. Join that match automatically.
 const matchParams = new URLSearchParams(window.location.search);
@@ -62,7 +67,7 @@ let returningToLobby = false;
 if (lobbyMatch) {
   notice.textContent = "Joining match...";
   NetworkGameAdapter.connect(server, lobbyMatch, matchParams.get("role") === "spectator" ? "spectator" : "player")
-    .then(next => { network = next; adapter = next; notice.textContent = "Joined the match. Good luck!"; })
+    .then(next => { network = next; adapter = next; notice.textContent = ""; })
     .catch(error => { notice.textContent = `Could not join the match: ${error instanceof Error ? error.message : String(error)}. Go back to the lobby.`; });
 }
 
@@ -70,11 +75,8 @@ class ArenaScene extends Phaser.Scene {
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
   private graphics!: Phaser.GameObjects.Graphics;
   private arena!: ArenaRenderer;
-  private spectatorCenter = { x: 240, y: 208 };
-  private cameraIdentity = "";
-  private terrain = document.createElement("canvas");
-  private mapCache = "";
-  private hud!: Phaser.GameObjects.Text;
+  private hudView!: GameplayHudView;
+  private cameraMap = "";
   private labels: Phaser.GameObjects.Text[] = [];
   private labelCount = 0;
   private label(x: number, y: number, text: string): void {
@@ -92,10 +94,10 @@ class ArenaScene extends Phaser.Scene {
     this.keys = this.input.keyboard.addKeys("W,A,S,D,UP,DOWN,LEFT,RIGHT,SPACE,ONE,TWO,THREE,FOUR,FIVE") as Record<string, Phaser.Input.Keyboard.Key>;
     this.input.keyboard.addCapture(["UP", "DOWN", "LEFT", "RIGHT"]);
     this.arena = new ArenaRenderer(this);
+    const icon = (name: string) => (this.textures.get(`item-${name}`).getSourceImage() as HTMLCanvasElement).toDataURL();
+    this.hudView = new GameplayHudView({ boots: icon("boots"), capacity: icon("capacity"), range: icon("range"), banana: icon("banana"), slowdown: icon("slowdown") });
     this.graphics = this.add.graphics().setDepth(25);
-    this.hud = this.add.text(5, 5, "", { fontSize: "13px", color: "#ffffff", backgroundColor: "#132633" }).setScrollFactor(0).setDepth(40);
-    const { map } = adapter.snapshot();
-    this.cameras.main.setZoom(2).setBounds(0, 0, map.width * map.tileSize, map.height * map.tileSize);
+    this.updateCamera(adapter.snapshot());
     this.renderSnapshot(adapter.snapshot());
   }
   update(_time: number, delta: number): void {
@@ -122,41 +124,28 @@ class ArenaScene extends Phaser.Scene {
     adapter.setInput(input);
     adapter.advance(delta);
     const snapshot = adapter.snapshot();
-    const player = snapshot.players.find(p => p.id === adapter.playerId);
-    const cameraIdentity = network?.sessionId ?? "local";
-    if (this.cameraIdentity !== cameraIdentity) {
-      this.cameraIdentity = cameraIdentity; this.mapCache = "";
-      this.spectatorCenter = { x: snapshot.map.width * snapshot.map.tileSize / 2, y: snapshot.map.height * snapshot.map.tileSize / 2 };
-      this.cameras.main.setBounds(0, 0, snapshot.map.width * snapshot.map.tileSize, snapshot.map.height * snapshot.map.tileSize);
-    }
-    if (player && player.status !== "eliminated") this.spectatorCenter = cameraCenter(snapshot.map, player.x, player.y);
-    else this.spectatorCenter = cameraCenter(snapshot.map, this.spectatorCenter.x + (Number(input.right) - Number(input.left)) * delta * .25, this.spectatorCenter.y + (Number(input.down) - Number(input.up)) * delta * .25);
-    this.cameras.main.centerOn(this.spectatorCenter.x, this.spectatorCenter.y);
-    const minimap = document.querySelector<HTMLCanvasElement>("#minimap")!, ctx = minimap.getContext("2d")!;
-    const signature = `${snapshot.map.width}x${snapshot.map.height}:` + snapshot.map.tiles.map(row => row.map(tile => tile.type[0]).join("")).join("");
-    if (signature !== this.mapCache) {
-      this.mapCache = signature; this.terrain.width = minimap.width; this.terrain.height = minimap.height;
-      const terrain = this.terrain.getContext("2d")!;
-      for (const row of snapshot.map.tiles) for (const tile of row) {
-        terrain.fillStyle = tile.type === "floor" ? "#dcece0" : tile.type === "destructible" ? "#b77a52" : "#526d77";
-        terrain.fillRect(tile.x * minimap.width / snapshot.map.width, tile.y * minimap.height / snapshot.map.height, Math.ceil(minimap.width / snapshot.map.width), Math.ceil(minimap.height / snapshot.map.height));
-      }
-    }
-    ctx.clearRect(0, 0, minimap.width, minimap.height); ctx.drawImage(this.terrain, 0, 0);
-    for (const other of snapshot.players) if (other.status !== "eliminated") {
-      const point = minimapPoint(snapshot.map, other.x, other.y, minimap.width, minimap.height);
-      ctx.fillStyle = other.id === adapter.playerId && adapter.playerId ? "#fff36b" : "#dd5268";
-      ctx.beginPath(); ctx.arc(point.x, point.y, 2.5, 0, Math.PI * 2); ctx.fill();
-    }
-    const remaining = Math.max(0, 600 - snapshot.elapsedSeconds);
-    const result = snapshot.result ? (snapshot.result.kind === "draw" ? "Draw" : `Winner: ${snapshot.result.teamId}`) : "";
+    this.updateCamera(snapshot);
+    const hud = gameplayHud(snapshot, lobbyMatch && !network ? "" : adapter.playerId);
+    hudTime.textContent = hud.time;
+    hudMode.textContent = hud.mode;
+    hudRole.textContent = hud.effect === "Eliminated" ? "ELIMINATED" : hud.role;
+    hudRole.hidden = !hudRole.textContent;
+    hudResult.textContent = network && !network.connected ? "Connection lost" : hud.result;
+    hudResult.hidden = !hudResult.textContent;
+    this.hudView.render(hud);
     if (lobbyMatch && snapshot.result && network && !returningToLobby) {
       returningToLobby = true;
       notice.textContent = "Match over! Returning to the lobby...";
       setTimeout(() => { window.location.href = "/lobby"; }, 5000);
     }
-    status.textContent = `${network ? `${network.status} | Session ${network.sessionId}` : "Local mode"} | ${network && !network.playerId ? "Spectator" : player?.status === "eliminated" ? "Spectator (eliminated)" : `Player ${adapter.playerId} / ${player?.teamId ?? ""}`} | ${Math.floor(remaining / 60)}:${String(Math.floor(remaining % 60)).padStart(2, "0")} ${player ? `| Speed: ${player.slowSeconds > 0 ? 50 : 100 + player.boots * 10}% (boots ${player.boots}) ${player.slowSeconds > 0 ? `| Slowed: ${player.slowSeconds.toFixed(1)}s` : ""}` : ""} ${result}`;
     this.renderSnapshot(snapshot);
+  }
+  private updateCamera(snapshot: GameSnapshot): void {
+    const width = snapshot.map.width * snapshot.map.tileSize, height = snapshot.map.height * snapshot.map.tileSize;
+    const key = `${width}x${height}`;
+    if (key === this.cameraMap) return;
+    this.cameraMap = key;
+    this.cameras.main.setZoom(Math.min(896 / width, 576 / height)).centerOn(width / 2, height / 2);
   }
   private renderSnapshot(snapshot: GameSnapshot): void {
     const { map } = snapshot;
@@ -181,8 +170,6 @@ class ArenaScene extends Phaser.Scene {
       }
     }
     const identity = lobbyMatch && !network ? null : localIdentity(snapshot, adapter.playerId);
-    const local = identity?.player;
-    this.hud.setText(identity ? `${identity.text}\n${local!.inventory.map((slot, i) => `${i + 1}: ${slot ? `${slot.type} x${slot.charges}` : "-"}`).join("  ")}` : "Spectator");
     const marker = identity ? selfMarker(snapshot, adapter.playerId) : null;
     if (marker) {
       const { x, y, halfWidth, height } = marker;
@@ -197,7 +184,27 @@ class ArenaScene extends Phaser.Scene {
   }
 }
 
+const gameElement = document.querySelector<HTMLElement>("#game")!;
+function resizeArena(): void {
+  const parent = gameElement.parentElement!;
+  const style = getComputedStyle(parent);
+  const availableWidth = parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  const bottom = document.querySelector<HTMLElement>("#bottom-hud")!;
+  const bottomSpace = bottom.hidden ? 0 : bottom.offsetHeight + parseFloat(getComputedStyle(bottom).marginTop);
+  const availableHeight = window.innerHeight - gameElement.getBoundingClientRect().top - bottomSpace - 8;
+  const size = fitArena(availableWidth, availableHeight, 896, 576);
+  gameElement.style.width = `${size.width}px`;
+  gameElement.style.height = `${size.height}px`;
+}
+window.addEventListener("resize", resizeArena);
+new ResizeObserver(resizeArena).observe(document.querySelector("#match-hud")!);
+new ResizeObserver(resizeArena).observe(document.querySelector("#bottom-hud")!);
+new ResizeObserver(resizeArena).observe(document.querySelector("#dev-controls")!);
+new ResizeObserver(resizeArena).observe(notice);
+new MutationObserver(resizeArena).observe(document.body, { childList: true });
+resizeArena();
+
 new Phaser.Game({
-  type: Phaser.AUTO, parent: "game", width: 960, height: 832, backgroundColor: "#132633",
+  type: Phaser.AUTO, parent: "game", width: 896, height: 576, backgroundColor: "#132633",
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH }, scene: ArenaScene,
 });
