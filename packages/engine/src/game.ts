@@ -263,7 +263,7 @@ export class Game {
     return player.x + r > bomb.x * size && player.x - r < (bomb.x + 1) * size &&
       player.y + r > bomb.y * size && player.y - r < (bomb.y + 1) * size;
   }
-  private detonate(initial: BombState): void {
+  private detonate(initial: BombState, destroyed: Set<number>): void {
     const queue = [initial];
     const pending = new Set([initial.id]);
     for (let i = 0; i < queue.length; i++) {
@@ -277,10 +277,8 @@ export class Game {
         const chained = this.state.bombs.find(b => b.x === x && b.y === y);
         if (chained && !pending.has(chained.id)) { pending.add(chained.id); queue.push(chained); }
         if (tile.type === "destructible") {
-          tile.type = "floor";
           const key = y * this.state.map.width + x;
-          const loot = this.hiddenLoot.get(key);
-          if (loot) { this.hiddenLoot.delete(key); this.addItem(loot, x, y, "pickup"); }
+          destroyed.add(key);
           return !this.bombConfig.stopAtDestructible;
         }
         return true;
@@ -308,8 +306,17 @@ export class Game {
     const dt = this.movement.timestepSeconds;
     this.state.explosions = this.state.explosions.filter(e => (e.remainingSeconds -= dt) > 1e-9);
     for (const bomb of this.state.bombs) bomb.remainingSeconds -= dt;
+    // All expired bombs and their chains see the same terrain at the start of
+    // this tick's detonation phase. Commit destruction and loot only afterwards.
+    const destroyed = new Set<number>();
     for (const bomb of [...this.state.bombs]) {
-      if (bomb.remainingSeconds <= 1e-9 && this.state.bombs.some(b => b.id === bomb.id)) this.detonate(bomb);
+      if (bomb.remainingSeconds <= 1e-9 && this.state.bombs.some(b => b.id === bomb.id)) this.detonate(bomb, destroyed);
+    }
+    for (const key of destroyed) {
+      const x = key % this.state.map.width, y = Math.floor(key / this.state.map.width);
+      this.state.map.tiles[y][x].type = "floor";
+      const loot = this.hiddenLoot.get(key);
+      if (loot) { this.hiddenLoot.delete(key); this.addItem(loot, x, y, "pickup"); }
     }
     for (const player of this.state.players) {
       if (player.status === "trapped") {

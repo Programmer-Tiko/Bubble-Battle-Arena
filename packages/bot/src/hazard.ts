@@ -21,11 +21,11 @@ export class HazardMap {
       intervals.push({ start, end }); this.danger.set(k, intervals);
     };
     for (const explosion of snapshot.explosions) add(explosion.x, explosion.y, 0, tickAt(explosion.remainingSeconds) * dt);
-    // Engine decrements all fuses before visiting expired bombs in array order;
-    // chain reactions are processed immediately in a FIFO queue.
+    // Each tick's expired bombs and chains share the same pre-destruction terrain.
     while (bombs.length) {
       const tick = Math.min(...bombs.map(b => tickAt(b.remainingSeconds)));
       const expired = bombs.filter(b => tickAt(b.remainingSeconds) === tick);
+      const destroyed = new Set<string>();
       for (const initial of expired) {
         if (!bombs.includes(initial)) continue;
         const queue: BombState[] = [initial], pending = new Set([initial.id]);
@@ -39,10 +39,14 @@ export class HazardMap {
             add(x, y, tick * dt, (tick + tickAt(config.explosionSeconds)) * dt);
             const chained = bombs.find(b => b.x === x && b.y === y);
             if (chained && !pending.has(chained.id)) { pending.add(chained.id); queue.push(chained); }
-            if (tile.type === "destructible") { tile.type = "floor"; return !config.stopAtDestructible; }
+            if (tile.type === "destructible") { destroyed.add(key(x, y)); return !config.stopAtDestructible; }
             return true;
           });
         }
+      }
+      for (const cell of destroyed) {
+        const [x, y] = cell.split(",").map(Number);
+        tiles[y][x].type = "floor";
       }
     }
     for (const [k, intervals] of this.danger) {
