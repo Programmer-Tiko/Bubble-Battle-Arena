@@ -25,6 +25,8 @@ export class Game {
   private upgrades = new Map<string, { capacity: number; range: number }>();
   private nextBombId = 0;
   private bombEscape = new Map<number, Set<string>>();
+  // Former crate tiles remain solid only while the blasts that destroyed them persist.
+  private crateBlastBlockers = new Map<number, Set<number>>();
   private nextItemId = 0;
   private hiddenLoot = new Map<number, ItemType>();
   private supplyRandom: () => number;
@@ -263,7 +265,7 @@ export class Game {
     return player.x + r > bomb.x * size && player.x - r < (bomb.x + 1) * size &&
       player.y + r > bomb.y * size && player.y - r < (bomb.y + 1) * size;
   }
-  private detonate(initial: BombState, destroyed: Set<number>): void {
+  private detonate(initial: BombState, destroyed: Map<number, Set<number>>): void {
     const queue = [initial];
     const pending = new Set([initial.id]);
     for (let i = 0; i < queue.length; i++) {
@@ -278,7 +280,8 @@ export class Game {
         if (chained && !pending.has(chained.id)) { pending.add(chained.id); queue.push(chained); }
         if (tile.type === "destructible") {
           const key = y * this.state.map.width + x;
-          destroyed.add(key);
+          const blasts = destroyed.get(key) ?? new Set<number>();
+          blasts.add(bomb.id); destroyed.set(key, blasts);
           return !this.bombConfig.stopAtDestructible;
         }
         return true;
@@ -290,6 +293,7 @@ export class Game {
   step(): void {
     if (this.state.result) return;
     for (const id of this.bombEscape.keys()) if (!this.state.bombs.some(b => b.id === id)) this.bombEscape.delete(id);
+    const crateObstacles = [...this.crateBlastBlockers.keys()].map(key => ({ x: key % this.state.map.width, y: Math.floor(key / this.state.map.width) }));
     const before = this.state.players.map(p => ({ ...p }));
     this.state.players = this.state.players.map(p => {
       if (p.status !== "alive") return p;
@@ -297,7 +301,7 @@ export class Game {
       if (!p.slide && (Number(input.right) !== Number(input.left) || Number(input.down) !== Number(input.up))) p.direction = { ...input };
       const speed = this.movement.speed * (p.slowSeconds > 0 ? 0.5 : 1 + p.boots * 0.1);
       for (const b of this.state.bombs) if (!this.overlapsBomb(p, b)) this.bombEscape.get(b.id)?.delete(p.id);
-      const obstacles = this.state.bombs.filter(b => !this.bombEscape.get(b.id)?.has(p.id));
+      const obstacles = [...this.state.bombs.filter(b => !this.bombEscape.get(b.id)?.has(p.id)), ...crateObstacles];
       const moved = movePlayer(p, input, this.state.map, { ...this.movement, speed }, obstacles);
       for (const b of this.state.bombs) if (!this.overlapsBomb(moved, b)) this.bombEscape.get(b.id)?.delete(p.id);
       if (p.slide && Math.hypot(moved.x-p.x, moved.y-p.y) + 1e-8 < speed * this.movement.timestepSeconds) moved.slide = null;
@@ -305,15 +309,20 @@ export class Game {
     });
     const dt = this.movement.timestepSeconds;
     this.state.explosions = this.state.explosions.filter(e => (e.remainingSeconds -= dt) > 1e-9);
+    for (const [key, ids] of this.crateBlastBlockers) {
+      const x = key % this.state.map.width, y = Math.floor(key / this.state.map.width);
+      if (!this.state.explosions.some(e => e.x === x && e.y === y && ids.has(e.id))) this.crateBlastBlockers.delete(key);
+    }
     for (const bomb of this.state.bombs) bomb.remainingSeconds -= dt;
     // All expired bombs and their chains see the same terrain at the start of
     // this tick's detonation phase. Commit destruction and loot only afterwards.
-    const destroyed = new Set<number>();
+    const destroyed = new Map<number, Set<number>>();
     for (const bomb of [...this.state.bombs]) {
       if (bomb.remainingSeconds <= 1e-9 && this.state.bombs.some(b => b.id === bomb.id)) this.detonate(bomb, destroyed);
     }
-    for (const key of destroyed) {
+    for (const [key, ids] of destroyed) {
       const x = key % this.state.map.width, y = Math.floor(key / this.state.map.width);
+      this.crateBlastBlockers.set(key, ids);
       this.state.map.tiles[y][x].type = "floor";
       const loot = this.hiddenLoot.get(key);
       if (loot) { this.hiddenLoot.delete(key); this.addItem(loot, x, y, "pickup"); }
