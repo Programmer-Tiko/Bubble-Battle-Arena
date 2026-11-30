@@ -3,7 +3,7 @@ import type { GameSnapshot, MovementInput } from "@bubble/shared";
 import { LocalGameAdapter, type GameAdapter } from "./adapter";
 import { NetworkGameAdapter } from "./network";
 import { SessionDebug } from "./session-debug";
-import { localIdentity, selfMarker } from "./identity";
+import { selfMarker, teammateMarkers } from "./identity";
 import { ArenaRenderer } from "./arena-renderer";
 import { fitArena } from "./viewport";
 import { gameplayHud } from "./gameplay-hud";
@@ -169,14 +169,21 @@ class ArenaScene extends Phaser.Scene {
         if (debug.destination) this.graphics.strokeRect(debug.destination.x * map.tileSize + 5, debug.destination.y * map.tileSize + 5, map.tileSize - 10, map.tileSize - 10);
       }
     }
-    const identity = lobbyMatch && !network ? null : localIdentity(snapshot, adapter.playerId);
-    const marker = identity ? selfMarker(snapshot, adapter.playerId) : null;
+    const playerId = lobbyMatch && !network ? "" : adapter.playerId;
+    const marker = selfMarker(snapshot, playerId);
     if (marker) {
       const { x, y, halfWidth, height } = marker;
       this.graphics.fillStyle(0x006fe6);
       this.graphics.fillTriangle(x - halfWidth, y, x + halfWidth, y, x, y + height);
       this.graphics.lineStyle(1, 0xffffff);
       this.graphics.strokeTriangle(x - halfWidth, y, x + halfWidth, y, x, y + height);
+    }
+    for (const { x, y, halfWidth, height, color } of teammateMarkers(snapshot, playerId)) {
+      const centerY = y + height / 2;
+      this.graphics.fillStyle(color);
+      this.graphics.fillPoints([{ x, y }, { x: x + halfWidth, y: centerY }, { x, y: y + height }, { x: x - halfWidth, y: centerY }], true);
+      this.graphics.lineStyle(1, 0xffffff);
+      this.graphics.strokePoints([{ x, y }, { x: x + halfWidth, y: centerY }, { x, y: y + height }, { x: x - halfWidth, y: centerY }], true);
     }
     for (const player of snapshot.players) {
       if (player.status === "trapped") this.label(player.x + map.tileSize * .62, player.y - map.tileSize * .95, `${Math.ceil(player.trappedSeconds)}s`);

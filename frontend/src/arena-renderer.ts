@@ -4,7 +4,7 @@ import { createArt } from "./art";
 import { bombAppearance, displayItems, fallingSupplies, groundItemScale, PICKUP_SCALE, supplyBalloon, supplyMarkers, visibleBombs } from "./visual-model";
 import { basketballFrame, basketballProp, basketballSpriteSize, characterMotion, CharacterTransitions, facingFromInput, type Facing } from "./character-animation";
 
-const namedColors: Record<string, number> = { red: 0xe983a1, blue: 0x6394d1, green: 0x60b7a2, yellow: 0xdec36c };
+import { teamColors } from "./identity";
 const colors = [0x6394d1, 0xf4ad65, 0xe983a1, 0xa18bd4, 0x60b7a2, 0xdec36c, 0xbc8d79, 0x91a6bc];
 type PoolName = "items" | "bombs" | "splash" | "markers" | "players" | "props" | "faces" | "ghosts" | "balloon";
 interface Trace { x: number; y: number; movedAt: number; status: PlayerState["status"]; palette: number; facing: Facing }
@@ -132,7 +132,7 @@ export class ArenaRenderer {
       }
       if (player.slide) sprite.setRotation(Math.sin(now / 120) * .12);
       else if (!moving && player.status === "alive") sprite.setScale(sprite.scaleX, sprite.scaleY * (1 + .015 * Math.sin(now / 450 + i)));
-      this.rings.lineStyle(2.3, (namedColors[player.teamId] ?? colors[teams.indexOf(player.teamId) % colors.length]), .95);
+      this.rings.lineStyle(2.3, (teamColors[player.teamId] ?? colors[teams.indexOf(player.teamId) % colors.length]), .95);
       this.rings.strokeEllipse(player.x, player.y + size * .18, size * .7, size * .27);
       if (player.status === "trapped") {
         this.effects.fillStyle(0xa9efff, .32); this.effects.fillEllipse(player.x, player.y - size * (basketball ? .46 : .35), size * (basketball ? 1.18 : 1.02), size * (basketball ? 1.8 : 1.5));
