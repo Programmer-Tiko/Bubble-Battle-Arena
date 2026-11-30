@@ -2,7 +2,7 @@
 
 **A real-time multiplayer water-balloon battle game inspired by Crazy Arcade (BnB) and classic Bomberman-style arena gameplay.**
 
-> **Status:** Phases 1A-7 are merged: the headless game engine, Phaser client, development-only Socket.IO multiplayer, integration tests, session safeguards, and CI are implemented. Authentication, the full lobby and room manager, database, production deployment, and Objective 4 remain unfinished. See the [integration handoff](docs/integration-guide.md) for existing and proposed boundaries.
+> **Status:** The repository includes the game engine, Phaser client, authenticated lobby and room manager, multiplayer services, database configuration, and rule-based Bot AI. Deployment configuration is provided; deployment and course acceptance should be verified separately. See the [integration handoff](docs/integration-guide.md) and [bot guide](docs/intelligent-bot.md).
 
 | Phase | Implemented work |
 | --- | --- |
@@ -17,7 +17,7 @@
 
 Bubble Battle Arena is a browser-based, top-down, 2D multiplayer game. Players navigate a destructible tile-based arena, place water bombs, uncover power-ups, deploy traps, and compete either individually or in two-person teams.
 
-Unlike a conventional elimination game, bomb blasts **trap** players rather than eliminating them immediately. A trapped player can be rescued by a teammate, eliminated early by an opponent, or automatically eliminated when the 10-second trap timer expires. Movement, bombs, collisions, rescues, item events, and match results are synchronized in the local development multiplayer prototype over WebSockets; authenticated production integration remains unfinished.
+Unlike a conventional elimination game, bomb blasts **trap** players rather than eliminating them immediately. A trapped player can be rescued by a teammate, eliminated early by an opponent, or automatically eliminated when the 10-second trap timer expires. Movement, bombs, collisions, rescues, item events, and match results are synchronized through the authoritative multiplayer server over WebSockets.
 
 **Target capacity:** 4–8 active players per room, multiple simultaneous rooms, and spectators for in-progress matches. The multi-room and spectator design is intended to help accommodate audience participation during the course presentation; course-staff confirmation of the 8-player-per-match cap is still important.
 
@@ -159,7 +159,7 @@ When a player is eliminated:
 
 **Detail to finalize:** whether a supply item can land on an occupied player tile, and whether that causes immediate pickup.
 
-## 9. Planned User Experience
+## 9. User Experience
 
 1. **Register / log in** and enter the lobby.
 2. **Create or join** a public/password-protected room.
@@ -170,18 +170,18 @@ When a player is eliminated:
 7. **Win, lose, or draw**; eliminated users and late arrivals can spectate.
 8. Return to the room to play again; spectators may join as players when spaces are available.
 
-## 10. Current and Proposed Technical Architecture
+## 10. Technical Architecture
 
-| Layer | Proposed technology | Responsibility |
+| Layer | Technology | Responsibility |
 | --- | --- | --- |
-| Browser frontend | **TypeScript + Phaser 3** | Implemented gameplay rendering, controls, inventory and development spectator UI; lobby is planned |
-| Game server | **Node.js + TypeScript + Express** | Implemented loopback-only development sessions and authoritative game loop; production room integration is planned |
-| Real-time transport | **Socket.IO over WebSockets** | Implemented session-scoped development inputs, snapshots and spectator updates; authentication is planned |
-| Authentication server (planned) | **Separate Node.js service** | `/register`, `/login`, `/logout`, password hashing, RS256 JWT issuing |
-| Database (planned) | **PostgreSQL in its own container** | Users, room metadata if needed, optional match history |
-| Reverse proxy (planned) | **nginx** | Route auth requests to Auth Server, app traffic to Game Server, proxy WebSocket upgrades |
-| Local orchestration (planned) | **Docker Compose** | Launch nginx, frontend/app, auth server, and database |
-| Production (planned) | **Public host + domain + valid HTTPS** | TLS, HTTP-to-HTTPS redirect, WSS connections |
+| Browser frontend | **TypeScript + Phaser 3** | Gameplay rendering, controls, inventory, lobby, and spectator UI |
+| Game server | **Node.js + TypeScript + Express** | Development sessions, authenticated room matches, and authoritative game loop |
+| Real-time transport | **Socket.IO over WebSockets** | Room-scoped inputs, snapshots, and spectator updates |
+| Authentication server | **Separate Node.js service** | `/register`, `/login`, `/logout`, password hashing, RS256 JWT issuing |
+| Database | **PostgreSQL in its own container** | User accounts |
+| Reverse proxy | **nginx** | Route auth requests to Auth Server, app traffic to Game Server, proxy WebSocket upgrades |
+| Local orchestration | **Docker Compose** | Launch nginx, frontend/app, auth server, and database |
+| Production configuration | **Public host + domain + valid HTTPS** | TLS, HTTP-to-HTTPS redirect, WSS connections |
 
 **Illustrative request flow:**
 
@@ -207,7 +207,7 @@ Browser (HTTP / HTTPS + WS / WSS)
 ### Authentication requirements
 
 - Auth operations go directly from nginx to an **independent auth container** and must **never pass through the game/app container**.
-- Auth issues JWTs signed with a **private asymmetric key** (planned: **RS256**); only the auth server can access that private key.
+- Auth issues JWTs signed with a **private asymmetric key** (**RS256**); only the auth server can access that private key.
 - The game server verifies JWTs using the **public key locally**, without contacting the auth server or database to verify identity.
 - JWTs have an `exp` claim. Reject expired, incorrectly signed, and wrong-algorithm tokens.
 - The game server verifies the JWT **before accepting the WebSocket connection**. Player identity is taken from the verified token, **never from a user-supplied username field**.
@@ -233,7 +233,7 @@ docs/                      Development notes and integration handoff
 .github/workflows/         CI verification
 ```
 
-The authentication service, room manager, database, nginx configuration, and Docker Compose files are still planned.
+The repository includes the authentication service, room manager, PostgreSQL integration, nginx configuration, and Docker Compose files. See [setup and deployment](#15-setup-and-deployment).
 
 ## 11. CSE 312 Objectives and Acceptance Plan
 
@@ -257,11 +257,17 @@ The authentication service, room manager, database, nginx configuration, and Doc
 - Support both local WS and production WSS, with spectators and parallel rooms.
 - **Open confirmation:** course staff should confirm that 4–8 active players per arena, with multiple simultaneous rooms and spectators, satisfies the presentation/audience participation criteria.
 
-### Objective 4 — Beyond-Course Feature (Proposed; Final Choice Pending)
+### Objective 4 — Intelligent Bot AI (Implemented)
 
-**Preferred candidate:** a custom **intelligent game bot** using pathfinding plus prediction of timed explosion-danger zones to move, escape traps, and place bombs. The implementation should demonstrate an algorithm beyond material covered in CSE 312 and connect directly to multiplayer gameplay.
+Our selected beyond-course feature is a **rule-based, algorithmic game bot**. It uses planning and explosion prediction instead of random movement; it does not use machine learning. The implementation is our candidate for Objective 4, subject to instructor evaluation.
 
-**Alternative:** nontrivial procedural map generation with safety/connectivity constraints. The team must choose and implement an eligible feature, document it under this section, and demonstrate evidence during the presentation. A basic use of a different web framework or database alone does not satisfy Objective 4.
+A conventional spatial pathfinder asks which tiles connect a start to a goal. Our **time-expanded A\*** also tracks *when* a bot reaches each tile, allowing it to wait or take a detour around a predicted blast. Search states contain position and time, with a binary-heap priority queue and a set of visited states. The search checks both ends of a movement for danger, accounts for movement speed, and avoids walls, crates, active hazards, and blocked bomb tiles. Its horizon and node budget are finite, so it may fail to find a possible route.
+
+The **hazard map** predicts danger intervals from existing explosions and known bombs, including chain reactions and destructible walls, using the engine's blast traversal. It cannot predict bombs placed after the snapshot. The controller replans as hazards or terrain change; it seeks useful passive pickups or opponents, escapes imminent danger, and can reposition when a goal is unreachable. Before placing a bomb near an enemy or crate, it predicts that bomb's blast, checks teammates, and looks for an escape route. Later actions can still invalidate a plan.
+
+Easy, Normal, and Hard change replan intervals, search horizons, target counts, and node budgets; Hard also checks neighboring teammate tiles before bombing. They use the same engine rules. In multiplayer, the server's match runner gives each bot a player ID, passes it a detached authoritative snapshot, and submits its movement and bomb commands to the same game engine. To limit work, at most one bot per match replans per tick and a detached snapshot is reused until a bot places a bomb.
+
+**Evidence:** [controller and difficulty settings](packages/bot/src/controller.ts), [time-expanded A*](packages/bot/src/pathfinding.ts), [hazard prediction](packages/bot/src/hazard.ts), and [multiplayer match runner](services/game/src/rooms/match.ts). Tests cover [hazards](packages/bot/tests/hazard.test.ts), [navigation](packages/bot/tests/integration-pathfinding.test.ts), [replanning and recovery](packages/bot/tests/integration-reliability.test.ts), [difficulty contract](packages/bot/tests/difficulty-contract.test.ts), [bot multiplayer behavior](services/game/tests/bots.test.ts), and [snapshot reuse](services/game/tests/match-snapshot.test.ts). Relevant commits: [navigation improvements](https://github.com/Programmer-Tiko/Bubble-Battle-Arena/commit/90bfff2) and [snapshot reuse](https://github.com/Programmer-Tiko/Bubble-Battle-Arena/commit/6835f79). See the [bot guide](docs/intelligent-bot.md) for limitations and presentation notes.
 
 ### Presentation and individual contribution
 
@@ -305,7 +311,7 @@ The following were **not yet decided** and should not be treated as finalized ru
 - Exact representation of unused inventory charges when a player is eliminated.
 - Detailed collision interactions involving forced banana sliding, other players, and chained blasts.
 - Inventory full behavior, maximum stack counts, private room password handling, and room lifecycle after matches.
-- Final choice and evaluation method for Objective 4.
+- Instructor evaluation of the implemented Objective 4 candidate.
 
 ## 15. Setup and Deployment
 
