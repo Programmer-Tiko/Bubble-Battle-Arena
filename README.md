@@ -357,8 +357,7 @@ docker compose up
 # Open http://localhost:8080/
 ```
 
-**Live URL:** `TBD — add deployed HTTPS domain before submission`
-
+**Live URL:** https://bubblebattle.duckdns.org
 ---
 
 **Course:** University at Buffalo — CSE 312 Team Project  
