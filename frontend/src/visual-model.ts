@@ -30,7 +30,8 @@ export function displayItems(snapshot: GameSnapshot, now: number) {
     const item = group[Math.floor(now / 650) % group.length];
     const overlapsBomb = snapshot.bombs.some(b => b.x === item.x && b.y === item.y);
     const overlapsPlayer = snapshot.players.some(p => p.status !== "eliminated" && Math.floor(p.x / snapshot.map.tileSize) === item.x && Math.floor(p.y / snapshot.map.tileSize) === item.y);
-    return { item, count: group.length, crowded: group.length > 1 || overlapsBomb || overlapsPlayer };
+    const count = group.reduce((sum, entry) => sum + (entry.quantity ?? 1), 0);
+    return { item, count, crowded: count > 1 || overlapsBomb || overlapsPlayer };
   });
 }
 /** Project the current server-timed flight without starting a client-side animation. */

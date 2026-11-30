@@ -13,7 +13,7 @@ export interface MatchConfig { mode: "ffa" | "team"; teams?: Record<string, stri
 export interface ItemConfig { /** @deprecated Initial loot now uses weighted box occupancy. */ initialOtherPerType: number; chargesPerHazard: number }
 export const DEFAULT_ITEM_CONFIG: ItemConfig = { initialOtherPerType: 2, chargesPerHazard: 1 };
 export interface BombConfig { fuseSeconds: number; explosionSeconds: number; initialCapacity: number; maxCapacity: number; maxRange: number; stopAtDestructible: boolean; repeatedHit: "ignore" | "reset" | "eliminate" }
-export const DEFAULT_BOMB_CONFIG: BombConfig = { fuseSeconds: 3, explosionSeconds: 0.3, initialCapacity: 1, maxCapacity: 8, maxRange: 8, stopAtDestructible: true, repeatedHit: "ignore" };
+export const DEFAULT_BOMB_CONFIG: BombConfig = { fuseSeconds: 3, explosionSeconds: 0.3, initialCapacity: 1, maxCapacity: Infinity, maxRange: Infinity, stopAtDestructible: true, repeatedHit: "ignore" };
 
 /** One headless match. Player-player collision is intentionally unresolved. */
 export class Game {
@@ -63,8 +63,8 @@ export class Game {
     this.bombConfig = { ...DEFAULT_BOMB_CONFIG, ...bombConfig };
     const b = this.bombConfig;
     if (!Number.isFinite(b.fuseSeconds) || b.fuseSeconds <= 0 || !Number.isFinite(b.explosionSeconds) || b.explosionSeconds <= 0 ||
-        !Number.isInteger(b.initialCapacity) || b.initialCapacity < 1 || !Number.isInteger(b.maxCapacity) || b.maxCapacity < b.initialCapacity ||
-        !Number.isInteger(b.maxRange) || b.maxRange < 1 || typeof b.stopAtDestructible !== "boolean" || !["ignore", "reset", "eliminate"].includes(b.repeatedHit)) throw new RangeError("Invalid bomb configuration");
+        !Number.isInteger(b.initialCapacity) || b.initialCapacity < 1 || !(Number.isInteger(b.maxCapacity) || b.maxCapacity === Infinity) || b.maxCapacity < b.initialCapacity ||
+        !(Number.isInteger(b.maxRange) || b.maxRange === Infinity) || b.maxRange < 1 || typeof b.stopAtDestructible !== "boolean" || !["ignore", "reset", "eliminate"].includes(b.repeatedHit)) throw new RangeError("Invalid bomb configuration");
     for (const id of playerIds) this.upgrades.set(id, { capacity: b.initialCapacity, range: 1 });
     this.state = { tick: 0, elapsedSeconds: 0, result: null, map, bombs: [], explosions: [], players: playerIds.map((id, i) => ({ id, teamId: match?.mode === "team" ? match.teams![id] : id, x: (spawns[i].x + 0.5) * map.tileSize, y: (spawns[i].y + 0.5) * map.tileSize, status: "alive", trappedSeconds: 0, boots: 0, capacityUpgrades: 0, rangeUpgrades: 0, inventory: Array(5).fill(null), slowSeconds: 0, slide: null, direction: { ...IDLE } })), items: [], balloon: null, supplyPreview: null };
     // Use a separate stream so initial placement cannot alter balloon drops.
@@ -134,8 +134,8 @@ export class Game {
     if ([input.up, input.down, input.left, input.right].some(value => typeof value !== "boolean")) throw new TypeError("Invalid movement input");
     this.inputs.set(playerId, { ...input });
   }
-  private addItem(type: ItemType, x: number, y: number, kind: GroundItem["kind"], ownerId?: string): void {
-    this.state.items.push({ id: this.nextItemId++, type, x, y, kind, ownerId, active: kind !== "trap" });
+  private addItem(type: ItemType, x: number, y: number, kind: GroundItem["kind"], ownerId?: string, quantity = 1): void {
+    this.state.items.push({ id: this.nextItemId++, type, x, y, kind, ownerId, active: kind !== "trap", ...(quantity > 1 ? { quantity } : {}) });
   }
   /** Select floor tiles uniformly without replacement, regardless of occupants or danger. */
   private selectSupplyTiles(): { x: number; y: number }[] {
@@ -181,9 +181,18 @@ export class Game {
     return true;
   }
   private collect(p: GameState["players"][number], item: GroundItem): boolean {
-    if (item.type === "boots") p.boots++;
-    else if (item.type === "capacity") { if (p.capacityUpgrades >= this.bombConfig.maxCapacity - this.bombConfig.initialCapacity) return false; p.capacityUpgrades++; this.upgradeBomb(p.id, "capacity"); }
-    else if (item.type === "range") { if (p.rangeUpgrades >= this.bombConfig.maxRange - 1) return false; p.rangeUpgrades++; this.upgradeBomb(p.id, "range"); }
+    const quantity = item.quantity ?? 1;
+    if (item.type === "boots") p.boots += quantity;
+    else if (item.type === "capacity" || item.type === "range") {
+      const stats = this.upgrades.get(p.id)!;
+      const capacity = item.type === "capacity";
+      const available = capacity ? this.bombConfig.maxCapacity - stats.capacity : this.bombConfig.maxRange - stats.range;
+      const collected = Math.min(quantity, available);
+      if (collected <= 0) return false;
+      if (capacity) { stats.capacity += collected; p.capacityUpgrades += collected; }
+      else { stats.range += collected; p.rangeUpgrades += collected; }
+      if (collected < quantity) { item.quantity = quantity - collected; return false; }
+    }
     else {
       const index = p.inventory.findIndex(s => s?.type === item.type);
       const empty = p.inventory.findIndex(s => s === null);
@@ -191,22 +200,33 @@ export class Game {
       if (target < 0) return false;
       const type = item.type as TrapType;
       if (!p.inventory[target]) p.inventory[target] = { type, charges: 0 };
-      p.inventory[target]!.charges += type === "banana" ? 2 : 5;
+      p.inventory[target]!.charges += quantity * (type === "banana" ? 2 : 5);
     }
     return true;
   }
   private dropItems(p: GameState["players"][number]): void {
-    const types: { type: ItemType; kind: GroundItem["kind"] }[] = [];
+    const groups: { type: ItemType; kind: GroundItem["kind"]; count: number }[] = [];
     for (const [type, count] of [["boots", p.boots], ["capacity", p.capacityUpgrades], ["range", p.rangeUpgrades]] as const)
-      for (let i = 0; i < count; i++) types.push({ type, kind: "pickup" });
-    for (const slot of p.inventory) if (slot) for (let i = 0; i < slot.charges; i += this.itemConfig.chargesPerHazard) types.push({ type: slot.type, kind: "hazard" });
+      if (count) groups.push({ type, kind: "pickup", count });
+    for (const slot of p.inventory) if (slot) groups.push({ type: slot.type, kind: "hazard", count: Math.ceil(slot.charges / this.itemConfig.chargesPerHazard) });
     const size = this.state.map.tileSize;
-    const tiles = this.state.map.tiles.flat().filter(t => t.type === "floor" && !this.state.bombs.some(b => b.x === t.x && b.y === t.y) && !this.state.items.some(i => i.x === t.x && i.y === t.y) && !this.state.players.some(other => other.status !== "eliminated" && Math.floor(other.x / size) === t.x && Math.floor(other.y / size) === t.y));
+    const floors = this.state.map.tiles.flat().filter(t => t.type === "floor");
+    const free = floors.filter(t => !this.state.bombs.some(b => b.x === t.x && b.y === t.y) && !this.state.items.some(i => i.x === t.x && i.y === t.y) && !this.state.players.some(other => other.status !== "eliminated" && Math.floor(other.x / size) === t.x && Math.floor(other.y / size) === t.y));
+    const tiles = free.length ? free : floors;
     for (let i = tiles.length - 1; i > 0; i--) {
       const j = Math.floor(freshRandom() * (i + 1)); [tiles[i], tiles[j]] = [tiles[j], tiles[i]];
     }
-    // Multiple drops share valid tiles when there are more drops than free tiles.
-    for (let i = 0; i < types.length && tiles.length; i++) this.addItem(types[i].type, tiles[i % tiles.length].x, tiles[i % tiles.length].y, types[i].kind);
+    // Preserve round-robin placement while bounding objects by tiles and item groups.
+    let offset = 0;
+    for (const group of groups) {
+      if (!tiles.length) break;
+      const base = Math.floor(group.count / tiles.length), extra = group.count % tiles.length;
+      for (let i = 0; i < tiles.length; i++) {
+        const quantity = base + (i < extra ? 1 : 0);
+        if (quantity) { const tile = tiles[(offset + i) % tiles.length]; this.addItem(group.type, tile.x, tile.y, group.kind, undefined, quantity); }
+      }
+      offset = (offset + extra) % tiles.length;
+    }
     p.boots = p.capacityUpgrades = p.rangeUpgrades = 0; p.inventory = Array(5).fill(null);
   }
   /** Upgrade hooks for the later item system. */
@@ -223,6 +243,7 @@ export class Game {
     if (!player || !stats) throw new RangeError("Unknown player");
     if (player.status !== "alive" || this.state.result) return false;
     const x = Math.floor(player.x / this.state.map.tileSize), y = Math.floor(player.y / this.state.map.tileSize);
+    if (this.state.map.tiles[y]?.[x]?.type !== "floor") return false;
     if (this.state.bombs.some(b => b.x === x && b.y === y) || this.state.bombs.filter(b => b.ownerId === playerId).length >= stats.capacity) return false;
     const bomb = { id: this.nextBombId++, ownerId: playerId, x, y, remainingSeconds: this.bombConfig.fuseSeconds, range: stats.range };
     this.state.bombs.push(bomb);
